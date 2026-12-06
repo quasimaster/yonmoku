@@ -1,7 +1,7 @@
 // code/web/bench_fixed.cpp と同一の局面・同一の探索を WASM で走らせる。
 // ノード数が native と一致することを確認したうえで、時間比を native/WASM の速度比として読む。
-//   node web/bench_fixed.mjs
-import YonmokuModule from './yonmoku.js';
+//   node web/tests/bench_fixed.mjs
+import YonmokuModule from '../public/yonmoku.js';
 
 const M = await YonmokuModule();
 const c = (n, r, a) => M.cwrap(n, r, a);

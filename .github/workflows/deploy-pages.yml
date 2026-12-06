@@ -1,4 +1,5 @@
-# web/ を Cloudflare Pages(プロジェクト名: yonmoku)へ自動デプロイする。
+# web/public/ を Cloudflare Pages(プロジェクト名: yonmoku)へ自動デプロイする。
+#   - 公開するのは web/public/ だけ(テスト・ビルドスクリプト・README は公開しない)
 #   - main への push で web/ 配下が変わったときだけ走る
 #   - デプロイ前に WASM エンジンのテストを通す(古い/壊れた yonmoku.wasm を公開しないため)
 #   - 手動実行も可(Actions タブの "Run workflow")
@@ -30,14 +31,17 @@ jobs:
 
       # 公開する yonmoku.wasm / yonmoku.js がそのまま動くことを確認する。
       - name: Test WASM engine
-        run: node web/test_node.mjs
+        run: node web/tests/test_node.mjs
 
       - name: Test worker protocol
-        run: node web/test_worker.mjs
+        run: node web/tests/test_worker.mjs
+
+      - name: Test research GUI (kifu / worker protocol)
+        run: node web/tests/test_research.mjs
 
       - uses: cloudflare/wrangler-action@v4
         with:
           apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           wranglerVersion: '4.127.1'
-          command: pages deploy web --project-name=yonmoku --branch=main
+          command: pages deploy web/public --project-name=yonmoku --branch=main

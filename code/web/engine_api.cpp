@@ -2,7 +2,7 @@
 //  engine_api.cpp(コメント付き)
 //  解説: c109-gijutsushoten/explanation/ の解説 tex
 //
-//  Web 版(ブラウザ)の思考エンジンの API。WASM にして web/worker.js から呼ぶ。
+//  Web 版(ブラウザ)の思考エンジンの API。WASM にして web/public/worker.js から呼ぶ。
 //  探索・評価は main_alpha_pvs_eval_inc_tbl_id.cpp と同じ(ai_player_pvs_inc_id.hpp + evaluate_alpha_inc_tbl.hpp)。
 //  盤面・棋譜・一手戻る・難易度(読みの深さのプロファイル)を管理し、C の関数(yon_*)として公開する。
 //  ★公開関数の名前(yon_black など)は web/ の JavaScript から呼ばれるので変えていない。名前の black は先手(白)を指す。
@@ -19,7 +19,7 @@
 //   - OpenMP と教師データ自己対戦ブロックは含めない(Emscripten は OpenMP 非対応)
 //   - load_openings() も含めない(人間対局では未使用)
 //
-// ビルドは web/build.ps1 を参照。
+// ビルドは web/tools/build.ps1 を参照。
 
 #ifndef USE_ASSERT
 #define NDEBUG          // すべての #include より前(assert 無効化)
@@ -365,7 +365,7 @@ EMSCRIPTEN_KEEPALIVE int yon_load(const int* xy, int len)
 
 // --- 問い合わせるだけの関数(局面を変えない) ---
 
-// ★関数名の black / white について: これらは web/main.js・web/worker.js から呼ばれる公開 API なので、名前は元のまま残している。
+// ★関数名の black / white について: これらは web/public/main.js・web/public/worker.js から呼ばれる公開 API なので、名前は元のまま残している。
 //   名前の black は「先手」= 本文tex の白、white は「後手」= 本文tex の黒を指す。
 //   yon_black() は先手(白)の石、yon_white() は後手(黒)の石を返す(abs_bits の 1つ目の引数が先手の石)。
 EMSCRIPTEN_KEEPALIVE unsigned long long yon_black(void)

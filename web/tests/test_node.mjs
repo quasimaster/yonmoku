@@ -1,6 +1,6 @@
 // WASM ビルドの動作確認と native 比の速度実測(Node.js 用)。
-//   node web/test_node.mjs [profile...]
-import YonmokuModule from './yonmoku.js';
+//   node web/tests/test_node.mjs [profile...]
+import YonmokuModule from '../public/yonmoku.js';
 
 const M = await YonmokuModule();
 

@@ -11,7 +11,7 @@
 // **ノード数が native と WASM で完全一致すれば、同じ仕事量を測れている**ことの証明になる。
 //   g++ -std=c++17 -O2 -DBENCH -DYON_NO_MAIN -DYON_DEPTH_TARGET=yon_depth_target \
 //       code/web/engine_api.cpp code/web/bench_fixed.cpp -o build/bench_fixed.exe
-// 対応する WASM 側は web/bench_fixed.mjs。
+// 対応する WASM 側は web/tests/bench_fixed.mjs。
 
 #include <cstdio>
 #include <cstring>

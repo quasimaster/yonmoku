@@ -1,7 +1,7 @@
 ﻿# 立体四目並べ Web 版 WASM ビルドスクリプト
-#   使い方: powershell -ExecutionPolicy Bypass -File web\build.ps1 [-EmsdkDir C:\emsdk] [-NoBench]
+#   使い方: powershell -ExecutionPolicy Bypass -File web\tools\build.ps1 [-EmsdkDir C:\emsdk] [-NoBench]
 #
-# 出力: web\yonmoku.js(ES module glue) と web\yonmoku.wasm
+# 出力: web\public\yonmoku.js(ES module glue) と web\public\yonmoku.wasm
 # 生成物は Git にコミットする(Cloudflare Pages 側でビルドしないため)。
 #   設計: docs/設計書/Web公開/implementation-plan-web-ui-3d.md §6
 
@@ -11,7 +11,7 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
-$repo = Split-Path -Parent $PSScriptRoot
+$repo = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)   # web\tools\ の 2 つ上 = リポジトリのルート
 
 # --- emsdk の場所を解決 ---
 $emppPy  = Join-Path $EmsdkDir "upstream\emscripten\em++.py"
@@ -62,12 +62,12 @@ $flags = @(
     "-sMODULARIZE=1", "-sEXPORT_ES6=1", "-sEXPORT_NAME=YonmokuModule",
     "-sENVIRONMENT=web,worker,node",
     "-sEXPORTED_RUNTIME_METHODS=cwrap,ccall,UTF8ToString,HEAP32",
-    "-sEXPORTED_FUNCTIONS=@web/exports.json"
+    "-sEXPORTED_FUNCTIONS=@web/tools/exports.json"
 )
 
 # ★モデル選択 (alpha / core) + 読み手数スケジュール版 (engine_api2)
 $src = "code/web/engine_api2.cpp"
-$out = "web/yonmoku.js"
+$out = "web/public/yonmoku.js"
 
 Push-Location $repo
 try {
@@ -75,10 +75,10 @@ try {
     & $pythonExe $emppPy @flags @defines $src -o $out
     if ($LASTEXITCODE -ne 0) { throw "em++ failed with exit code $LASTEXITCODE" }
 
-    $wasm = Join-Path $repo "web\yonmoku.wasm"
-    $js   = Join-Path $repo "web\yonmoku.js"
+    $wasm = Join-Path $repo "web\public\yonmoku.wasm"
+    $js   = Join-Path $repo "web\public\yonmoku.js"
     Write-Host ("OK  yonmoku.wasm = {0:N0} bytes / yonmoku.js = {1:N0} bytes" -f `
         (Get-Item $wasm).Length, (Get-Item $js).Length) -ForegroundColor Green
-    Write-Host "動作確認: node web\test_node.mjs" -ForegroundColor DarkGray
+    Write-Host "動作確認: node web\tests\test_node.mjs" -ForegroundColor DarkGray
 }
 finally { Pop-Location }
