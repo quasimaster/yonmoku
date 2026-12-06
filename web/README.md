@@ -59,20 +59,36 @@ Three.js の 3D UI から対局できるようにしたもの。**サーバ不�
 - 研究モードを抜けて対局に戻るとき、**先後用の評価テーブルと置換表は元に戻される**ので、
   対局の強さに影響しない。
 
+**研究盤**(`web/public/research/` → 公開 URL `/research/`)
+将棋 GUI 風の研究用 GUI(2D / 3D 切替)。棋譜の分岐・検討・棋譜解析・評価値グラフ・分岐ツリー・対局(先後別モデル)・
+棋譜の読み書きができる。同じ `yonmoku.wasm` を使う。詳細は [`docs/research.md`](docs/research.md)、
+使い方マニュアル(PDF)は [`docs/research-gui-manual/`](../docs/research-gui-manual/)。
+
 ## 構成
 
 ```
 web/
-├── index.html          UI
-├── style.css
-├── main.js             Three.js シーン + HUD(メインスレッド)
-├── worker.js           探索エンジンを動かす Web Worker
-├── yonmoku.js          Emscripten glue      ← 生成物(コミットする)
-├── yonmoku.wasm        エンジン本体          ← 生成物(コミットする。core 重みを埋め込み済み)
-├── exports.json        WASM から公開する関数一覧
-├── package.json        Node からのテスト用({"type":"module"})
-├── build.ps1           ビルドスクリプト
-└── vendor/             Three.js(CDN 依存を避けて同梱)
+├── README.md               このファイル
+├── package.json            Node からのテスト用({"type":"module"})
+├── public/                 ★公開するファイル(Cloudflare Pages にはこのフォルダだけを deploy する)
+│   ├── index.html          3D 対局版の UI
+│   ├── style.css
+│   ├── main.js             Three.js シーン + HUD(メインスレッド)
+│   ├── worker.js           探索エンジンを動かす Web Worker
+│   ├── yonmoku.js          Emscripten glue      ← 生成物(コミットする)
+│   ├── yonmoku.wasm        エンジン本体          ← 生成物(コミットする。core 重みを埋め込み済み)
+│   ├── vendor/             Three.js(CDN 依存を避けて同梱。研究盤の 3D 表示も共用)
+│   └── research/           研究盤(docs/research.md)
+├── tests/                  Node で動くテスト・ベンチ(公開しない)
+│   ├── test_node.mjs
+│   ├── test_worker.mjs
+│   ├── test_research.mjs
+│   └── bench_fixed.mjs
+├── tools/                  ビルド用(公開しない)
+│   ├── build.ps1           WASM ビルドスクリプト(出力先は public/)
+│   └── exports.json        WASM から公開する関数一覧
+└── docs/
+    └── research.md         研究盤の設計・機能の説明
 ```
 
 エンジン側のソースは `code/web/engine_api2.cpp`(旧: `engine_api.cpp` / `engine_api_w.cpp` も比較用に残してある)。
@@ -87,11 +103,12 @@ web/
 
 ```powershell
 # 1. ビルド(emsdk が必要。既定は C:\emsdk)
-powershell -ExecutionPolicy Bypass -File web\build.ps1
+powershell -ExecutionPolicy Bypass -File web\tools\build.ps1
 
 # 2. 配信(file:// では ES module / Worker が動かないので HTTP で開くこと)
-python -m http.server 8777 --directory web
-#   → http://127.0.0.1:8777/
+npx http-server web/public -p 8777 -c-1          # または python -m http.server 8777 --directory web/public
+#   → http://127.0.0.1:8777/          3D 対局版
+#   → http://127.0.0.1:8777/research/ 研究盤
 ```
 
 `emsdk` の導入:
@@ -117,9 +134,10 @@ C:\emsdk\emsdk.bat activate latest
 
 | コマンド | 内容 |
 |---|---|
-| `node web/test_node.mjs` | WASM の API 動作確認 + プロファイル別の速度 |
-| `node web/test_worker.mjs` | Worker のメッセージプロトコル(ブラウザ不要) |
-| `node web/bench_fixed.mjs` | native と同一局面での速度比較 |
+| `node web/tests/test_node.mjs` | WASM の API 動作確認 + プロファイル別の速度 |
+| `node web/tests/test_worker.mjs` | Worker のメッセージプロトコル(ブラウザ不要) |
+| `node web/tests/test_research.mjs` | 研究盤(ルール・棋譜ツリー・読み書き・Worker プロトコル・Worker の作り直し) |
+| `node web/tests/bench_fixed.mjs` | native と同一局面での速度比較 |
 | `node build/e2e/e2e.mjs` | 実ブラウザ E2E(描画・クリック着手・透視・undo・難易度) |
 | `node build/e2e/e2e_endgame.mjs` | 実ブラウザ E2E(終局・勝利ライン・結果表示) |
 | `node build/e2e/e2e_research.mjs` | 実ブラウザ E2E(研究モード・両色着手・反復深化・上位 3 手・停止) |
@@ -152,7 +170,7 @@ g++ -std=c++17 -O2 -DBENCH -DYON_NO_MAIN -DYON_DEPTH_TARGET=yon_depth_target \
 
 ```powershell
 $env:CLOUDFLARE_ACCOUNT_ID = "<Cloudflare の Account ID>"   # dash.cloudflare.com の URL に含まれる 32 桁
-npx wrangler pages deploy web --project-name yonmoku --branch main --commit-dirty=true
+npx wrangler pages deploy web/public --project-name yonmoku --branch main --commit-dirty=true
 ```
 
 初回のみ `npx wrangler login`(既定ブラウザで OAuth 同意)と
@@ -161,14 +179,13 @@ npx wrangler pages deploy web --project-name yonmoku --branch main --commit-dirt
 > Cloudflare が `account:read` スコープを付けないことがあり、その場合 wrangler は
 > アカウント ID を自動取得できない。上記のとおり `CLOUDFLARE_ACCOUNT_ID` を明示すること。
 
-> `wrangler pages deploy` は `.assetsignore` を**解釈しない**。`web/` 配下は
-> テストスクリプトや README も含めて全部が公開される。除外したい場合は
-> 配信用ディレクトリを別に用意してそこを deploy する。
+> `wrangler pages deploy` は `.assetsignore` を**解釈しない**。そのため公開するファイルだけを
+> `web/public/` に置き、そこを deploy している(テスト・ビルドスクリプト・README は公開されない)。
 
 ### push で自動デプロイ(GitHub Actions)
 
 `.github/workflows/deploy-pages.yml` が `main` への push を検知し、`web/**` が変わったときだけ
-テスト(`test_node.mjs` / `test_worker.mjs`)を通してから `wrangler pages deploy` する。
+テスト(`tests/` の 3 本)を通してから `web/public/` を `wrangler pages deploy` する。
 
 初回だけ以下の 2 つを登録する(認証情報なので手作業):
 

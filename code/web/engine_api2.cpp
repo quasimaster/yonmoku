@@ -23,7 +23,7 @@
 //   3. 読み手数を「固定 4 バケット」から「最大 8行のスケジュール表」に変える
 //   4. 置換表は一律 22 bit(64 MB)。プロファイル毎の tt_bits は使わない
 //
-// ★core の重みは WASM からファイルを読めないので --embed-file で MEMFS に埋め込む(web/build.ps1)。
+// ★core の重みは WASM からファイルを読めないので --embed-file で MEMFS に埋め込む(web/tools/build.ps1)。
 // ★CLI 側(code/*.hpp, code/main_*.cpp)には一切手を入れていない。
 // ★-DEG_SELFCHECK=1 とは併用できない(g_eg_check_count が両 AI ヘッダで定義されるため)。
 
@@ -71,7 +71,7 @@ using AIAlpha = AIPlayerPVSIncID<EvalFn>;
 using AICore  = AIPlayerPVSIncID2<EvalFnCore2>;
 
 // ===== モデル =====
-// 1 モデル = (探索エンジン, 重みファイル) の組。重みは web/build.ps1 が --embed-file で
+// 1 モデル = (探索エンジン, 重みファイル) の組。重みは web/tools/build.ps1 が --embed-file で
 // MEMFS の /weights/... に埋め込む。新しい重みを足すときはこの表に 1行足すだけでよい。
 //   ★model 0 は組み込み既定値(ver7.2)で、公開中の Web 版と完全に同じ挙動になる。既定はこれ。
 static const int ENGINE_ALPHA = 0;   // ai_player_pvs_inc_id  + evaluate_alpha_inc_tbl_w  (main_alpha_..._w 相当)
@@ -1024,7 +1024,7 @@ EMSCRIPTEN_KEEPALIVE int yon_load(const int* xy, int len)
 
 // --- 問い合わせるだけの関数(局面を変えない) ---
 
-// ★関数名の black / white について: これらは web/main.js・web/worker.js から呼ばれる公開 API なので、名前は元のまま残している。
+// ★関数名の black / white について: これらは web/public/main.js・web/public/worker.js から呼ばれる公開 API なので、名前は元のまま残している。
 //   名前の black は「先手」= 本文tex の白、white は「後手」= 本文tex の黒を指す。
 //   yon_black() は先手(白)の石、yon_white() は後手(黒)の石を返す(abs_bits の 1つ目の引数が先手の石)。
 EMSCRIPTEN_KEEPALIVE unsigned long long yon_black(void)

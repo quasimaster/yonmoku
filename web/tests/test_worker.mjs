@@ -1,5 +1,5 @@
 // worker.js のメッセージプロトコルを Node で検証する(ブラウザ無しで UI 側の契約を確認する)。
-//   node web/test_worker.mjs
+//   node web/tests/test_worker.mjs
 // Worker 環境(self / postMessage)を最小限だけ模倣し、
 // main.js が実際に送るのと同じ順序でメッセージを流して state の整合性を見る。
 
@@ -10,7 +10,7 @@ globalThis.self = {
   get onmessage() { return globalThis.__onmessage; },
 };
 
-await import('./worker.js');
+await import('../public/worker.js');
 
 const send = (m) => globalThis.__onmessage({ data: m });
 const waitFor = async (type, timeoutMs = 120000) => {

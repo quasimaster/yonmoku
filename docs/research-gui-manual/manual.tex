@@ -1,0 +1,499 @@
+% 立体四目並べ 研究盤 使い方マニュアル
+%   ビルド: lualatex manual.tex を 2 回(または latexmk -lualatex manual.tex)
+%   必要なもの: TeX Live の luatexja / graphicx / booktabs / tcolorbox / hyperref / enumitem
+%   画像は images/(研究盤を実際に動かして撮ったスクリーンショット)
+\documentclass[a4paper,11pt]{ltjsarticle}
+\usepackage[margin=20mm]{geometry}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{tabularx}
+\usepackage{enumitem}
+\usepackage{xcolor}
+\usepackage[most]{tcolorbox}
+\usepackage[hidelinks,pdfusetitle]{hyperref}
+\usepackage{float}
+
+\graphicspath{{images/}}
+\setlist{itemsep=2pt,topsep=4pt}
+
+\definecolor{accent}{HTML}{2A6FDB}
+\newtcolorbox{note}[1][注意]{colback=accent!5,colframe=accent!70,fonttitle=\bfseries,title=#1,arc=2pt,boxrule=0.6pt}
+\newcommand{\key}[1]{\texttt{\fbox{\footnotesize #1}}}
+\newcommand{\ui}[1]{「#1」}
+\newcommand{\fig}[3][\linewidth]{%
+  \begin{figure}[H]\centering
+  \includegraphics[width=#1]{#2}
+  \caption{#3}\label{fig:#2}
+  \end{figure}}
+
+\title{立体四目並べ 研究盤\\[4pt]\large 使い方マニュアル}
+\author{yonmoku プロジェクト}
+\date{\today}
+
+\begin{document}
+\maketitle
+\tableofcontents
+\clearpage
+
+% ======================================================================
+\section{はじめに}
+
+研究盤は、立体四目並べ($4\times4\times4$、重力あり)の局面を研究するための GUI である。
+将棋 GUI(ShogiGUI や将棋所など)と同じ考え方で、次のことを 1 つの画面で行える。
+
+\begin{itemize}
+  \item 棋譜の再生・分岐(変化)の作成と管理、コメントの記入
+  \item 本リポジトリの AI による \textbf{検討}(任意の局面の候補手と評価値)
+  \item \textbf{棋譜解析}(全局面の評価値・悪手/疑問手・最善手一致率)と評価値グラフ
+  \item 人間・AI の\textbf{対局}(先手・後手で別々のモデルを使える。AI 同士も可)
+  \item 2D 盤面(4 段を並べた平面図)と 3D 盤面の切り替え
+  \item 棋譜ファイルの読み書き(独自形式のほか、CLI の着手列や定跡ファイル)
+\end{itemize}
+
+AI は既存の Web 版と同じ探索エンジン(\texttt{code/web/engine\_api2.cpp} を WebAssembly にしたもの)で、
+ブラウザの中だけで動く。サーバは不要である。
+
+\begin{note}[先手・後手と色]
+本 GUI では、本文および C++ のコードに合わせて\textbf{先手を白(○)、後手を黒(●)}とする。
+評価値・勝率は常に\textbf{先手(白)から見た値}で、正なら白が有利である。
+\end{note}
+
+\subsection{起動方法}
+
+ES Module・Web Worker・WebAssembly を使うため、HTML ファイルを直接(\texttt{file://} で)開いても動かない。
+\texttt{web/public/} ディレクトリを HTTP で配信し、\texttt{/research/} を開く。
+
+\begin{verbatim}
+# どちらか一方(リポジトリのルートで実行)
+npx http-server web/public -p 8777 -c-1
+python -m http.server 8777 --directory web/public
+
+# ブラウザで開く
+http://localhost:8777/research/
+\end{verbatim}
+
+公開版では \url{https://yonmoku.pages.dev/research/} になる。
+3D 対局版(\texttt{web/public/index.html})の上部バーにある\ui{研究盤}リンクからも開ける。
+
+% ======================================================================
+\section{画面構成}
+
+\fig{overview}{研究盤の全体。中央が盤、右が棋譜、下段左が検討、下段右がグラフ・ツリー・レポート}
+
+\begin{description}[style=nextline,leftmargin=2em]
+  \item[メニューバー(上端)]
+    \ui{ファイル}\ui{編集}\ui{対局}\ui{検討・解析}\ui{表示}\ui{ヘルプ}の各メニューと、
+    よく使う\ui{検討}\ui{棋譜解析}\ui{対局}のボタン。右端にエンジンの状態が出る。
+  \item[盤(中央)]
+    2D / 3D の切り替えボタン、対局者の名前(手番の側が青く光る)、盤面、評価値バー、
+    棋譜移動ボタン、決勝点の数などの状態表示。
+  \item[棋譜(右)]
+    表示中の手順の一覧、変化の一覧、\ui{本譜にする}\ui{この手以降を削除}、コメント欄。
+  \item[検討(下段左)]
+    検討の設定と、候補手の一覧。
+  \item[タブ(下段右)]
+    \ui{評価値グラフ}\ui{分岐ツリー}\ui{解析レポート}を切り替えて表示する。
+\end{description}
+
+% ======================================================================
+\section{盤面}
+
+\subsection{2D 盤面}
+
+\fig{board_reach}{2D 盤面。左から 1 段目(一番下)〜 4 段目(一番上)、右端は俯瞰図}
+
+4 つの $4\times4$ の盤は、それぞれ 1 段目(一番下)〜 4 段目(一番上)の水平断面である。
+盤の左に $y$ 座標、下に $x$ 座標(どちらも 1〜4)が書いてある。
+\textbf{左下が $(1,1)$} で、$x$ は左から右へ、$y$ は下から上へ増える(数学の座標と同じ向き)。
+
+\begin{itemize}
+  \item \textbf{石の数字}は、その石が何手目に置かれたかを表す。
+  \item \textbf{青い枠}の石が直前の手である。
+  \item \textbf{点線の円}は、次に石を置いたときに落ちるマス(各列の一番上の空きマス)である。
+  \item \textbf{▲}は決勝点(そこに置けば 4 つ並ぶマス)である。白い ▲ が先手(白)、黒い ▲ が後手(黒)の決勝点で、
+        直下が空いていてまだ置けない\textbf{浮き決勝点}は薄く表示される。マスにマウスを乗せると種類が出る。
+  \item \textbf{数字のバッジ}は検討の候補手の順位である(金・銀・銅が 1〜3 位)。
+        緑の枠のバッジは、棋譜に記録済みの解析結果の候補手を表す。
+  \item 4 段がすべて揃った\textbf{勝ちライン}は緑の枠で強調される。
+  \item 右端の\textbf{俯瞰図}は、各列 $(x, y)$ に下から何色の石が積まれているかを示す。
+\end{itemize}
+
+石を置くには、置きたい列 $(x, y)$ の\textbf{どの段のマスをクリックしてもよい}。重力で一番下の空きマスに落ちる。
+俯瞰図の列をクリックしても置ける。
+
+\subsection{3D 盤面}
+
+\fig[0.85\linewidth]{board3d}{3D 盤面に切り替えたところ(盤の部分)}
+
+盤の上の\ui{3D 盤面}ボタン(または \key{V} キー)で 3D 表示に切り替わる。3D 対局版と同じ立体の盤で、
+
+\begin{itemize}
+  \item 初期の視点は 2D 盤と同じ向きで、\textbf{手前左が $(1,1)$}、$x$ は左から右へ、$y$ は手前から奥へ増える。
+  \item \textbf{ドラッグ}で視点を回転、\textbf{ホイール}で拡大・縮小する。
+  \item 支柱(列)にマウスを乗せると、石が落ちる位置に半透明の石が出る。\textbf{クリック}で着手する。
+  \item 直前の手は\textbf{青いリング}、検討の候補手は\textbf{金・銀・銅のリング}(記録済みの候補は緑のリング)、
+        決勝点は\textbf{小さな八面体}で示される。
+  \item \ui{透視}(\key{X} キー)にチェックを入れると、直前の手以外の石が半透明になり、奥の石が見える(図\ref{fig:board3d_xray})。
+  \item \ui{視点リセット}で初期の視点に戻る。
+\end{itemize}
+
+\fig[0.8\linewidth]{board3d_xray}{透視モード。直前の手(黒)だけが不透明で、奥の石も見える}
+
+2D と 3D は同じ局面を表示しているだけなので、いつ切り替えても棋譜や検討には影響しない。
+WebGL が使えない環境では 3D に切り替えられず、2D のまま使える。
+
+\subsection{盤面反転}
+
+\ui{表示}→\ui{盤面反転}(\key{F} キー)で盤を 180° 回転する($x$, $y$ の向きが逆になり、右上が $(1,1)$ になる)。
+3D 表示ではカメラが反対側に回る。
+
+% ======================================================================
+\section{棋譜と分岐}
+
+\subsection{棋譜の移動}
+
+\noindent\begin{tabularx}{\linewidth}{lX}
+  \toprule
+  操作 & 動作 \\
+  \midrule
+  \key{←} / \key{→} & 1 手戻る / 1 手進む \\
+  \key{PageUp} / \key{PageDown} & 5 手戻る / 5 手進む \\
+  \key{Home} / \key{End} & 開始局面へ / 最終手へ \\
+  \key{↑} / \key{↓} & この手の変化を切り替える \\
+  棋譜リストをクリック & その手の局面へ \\
+  グラフ・分岐ツリーをクリック & その局面へ \\
+  \bottomrule
+\end{tabularx}
+
+盤の下の移動ボタン(左から 開始局面へ・5 手戻る・1 手戻る・1 手進む・5 手進む・最終手へ)でも同じ移動ができる。
+
+\subsection{分岐(変化)を作る}
+
+途中の局面に戻って、棋譜と\textbf{違う手を指すと、自動的に新しい変化}になる。
+元の手順は消えない。同じ手を指したときは既存の手順をたどるだけである。
+
+\begin{figure}[H]\centering
+  \begin{minipage}[t]{0.36\linewidth}\centering
+    \includegraphics[width=\linewidth]{kifu_pane}
+    \caption{棋譜リスト}\label{fig:kifu_pane}
+  \end{minipage}\hfill
+  \begin{minipage}[t]{0.6\linewidth}\centering
+    \includegraphics[width=\linewidth,trim=0 393 0 0,clip]{tree}
+    \caption{分岐ツリー。14 手目から変化が分かれている}\label{fig:tree}
+  \end{minipage}
+\end{figure}
+
+棋譜リスト(図\ref{fig:kifu_pane})の見方は次のとおりである。
+
+\begin{itemize}
+  \item ○ / ● は指した側(○ 先手 = 白、● 後手 = 黒)、$(x, y)$ は列、\ui{n段}は石が止まった段。
+  \item \textbf{\textcolor{accent}{+}} はその手に別の変化があることを、\texttt{*} はコメントがあることを表す。
+  \item 右端の評価値は、その手を指した後の局面の評価値(解析済みの場合)である。
+  \item \textcolor{orange}{\textbf{疑問}}・\textcolor{red}{\textbf{悪手}}は解析結果から自動で付く(\ref{sec:judge}節)。
+        右上の\ui{悪手表示}で表示を切り替えられる。
+\end{itemize}
+
+棋譜リストの下の\ui{変化}欄に、表示中の手の変化(または次の手の変化)が一覧で出る。クリックで切り替わる。
+
+\subsection{変化の整理}
+
+\begin{description}[leftmargin=2em]
+  \item[本譜にする] 表示中の変化を本譜(各分岐点の 1 番目)に昇格する。ルートまでの全分岐点で昇格する。
+  \item[この手以降を削除] 表示中の手と、それ以降の手順・変化をすべて削除する(\key{Delete} キー)。
+\end{description}
+
+\subsection{分岐ツリー}
+
+下段右の\ui{分岐ツリー}タブ(図\ref{fig:tree})は棋譜全体の木構造を描く。
+横方向が手数、縦方向が変化である。丸の色は指した側(白 = 先手、黒 = 後手)、
+\textbf{赤い太枠}が表示中の局面、青い線が表示中の手順、橙・赤の枠は疑問手・悪手、
+右上の小さな青い点はコメントがあることを示す。丸をクリックするとその局面へ移動する。
+
+\subsection{コメント}
+
+棋譜の右下のコメント欄に入力すると、表示中の局面に保存される。棋譜リストには \texttt{*} が付く。
+
+% ======================================================================
+\section{検討}
+
+\fig[0.62\linewidth]{consider}{検討ウィンドウ。12 手読みまで深めた結果と、その読み筋}
+
+\ui{検討開始}(\key{Ctrl}+\key{E}、またはメニューバーの\ui{検討}ボタン)を押すと、
+表示中の局面を AI が読み続け、上位の候補手を表示する。
+
+\begin{itemize}
+  \item 読みは\ui{開始}の手数から 2 手ずつ深くなる(反復深化)。各深さが終わるたびに表示が更新される。
+  \item \textbf{局面を動かすと、自動でその局面を読み直す}。棋譜を進めながら検討できる。
+  \item 各候補手の下に\textbf{読み筋}(その手を指したあと、互いに最善を尽くした場合の手順)が出る(\ref{sec:pv}節)。
+  \item 候補手の\ui{指す}を押すと、その手を変化として棋譜に追加する。\ui{読み筋を追加}を押すと、読み筋を丸ごと変化として追加する。
+  \item 表の上の行に、モデル・読み手数・思考時間・探索ノード数・NPS・合法手数が出る。
+  \item \ui{深化の推移}を開くと、深さごとの最善手と評価値の変化を確認できる。
+\end{itemize}
+
+\subsection{検討の設定}
+
+\noindent\begin{tabularx}{\linewidth}{lX}
+  \toprule
+  項目 & 意味 \\
+  \midrule
+  モデル & 使う AI(\ref{sec:model}節) \\
+  開始 & 最初に読む手数(4〜20 手) \\
+  上限 & ここまで読んだら止まる。\ui{無制限}なら、停止するか読み切るまで続ける \\
+  候補 & 表示する候補手の数(1〜5) \\
+  1 反復の上限 & 1 つの深さにかける時間の上限。超えるとそこまでの途中結果を出して止まる \\
+  読み筋 & 読み筋を求める候補手。\ui{全候補}\ui{1 位のみ}\ui{表示しない} \\
+  厳密 & 毎回置換表を消して「ちょうど N 手読み」の値を出す(遅くなる) \\
+  棋譜に記録 & 完了した深さの結果をその局面の解析値として棋譜に保存する(グラフに反映される) \\
+  \bottomrule
+\end{tabularx}
+
+\begin{note}
+検討は「勝敗を読み切った」「空きマス数まで読んだ」「上限に達した」ときにも自動で止まる。
+相手にすぐ置ける決勝点がある局面では、候補はそこを塞ぐ手だけになる(エンジンの規則)。
+このことは候補手の下に注記される。
+\end{note}
+
+\subsection{読み筋}\label{sec:pv}
+
+候補手の下の\ui{読み筋}の行は、\textbf{その候補手を指したあと、互いに最善手を指し続けた場合の手順}である。
+各手は ○ / ● と列 $(x, y)$、石が止まる段で書かれる。
+
+\begin{itemize}
+  \item 候補手の行(または読み筋の行)に\textbf{マウスを乗せると、読み筋が盤に薄く並ぶ}(図\ref{fig:pv_preview2d})。
+        石の数字は、その石が何手目になるか(いまの局面の手数の続き)を表す。3D 盤面でも半透明の石で表示される(図\ref{fig:pv_preview3d})。
+  \item \ui{読み筋を追加}で、読み筋を丸ごと変化として棋譜に追加できる。その先をさらに検討するときに使う。
+  \item 読み筋は各深さの読みが終わったあと、\textbf{別のスレッドで並行して}求めるので、検討そのものの速さは変わらない。
+        そのため候補手の表示より少し遅れて出る。前の深さの読み筋を表示しているときは\ui{(N 手読み時点)}と注記される。
+  \item \ui{棋譜に記録}にチェックがあれば、読み筋も局面の解析結果として保存され、あとでその局面を開くと表示される。
+\end{itemize}
+
+\fig[0.95\linewidth]{pv_preview2d}{1 位の候補手にマウスを乗せたところ。点線の石が読み筋で、数字は何手目か}
+\fig[0.7\linewidth]{pv_preview3d}{3D 盤面での読み筋の表示(半透明の石)}
+
+\begin{note}[読み筋の求め方]
+エンジンは候補手の評価値しか返さないので、読み筋は「候補手を指した局面を読み直して最善手を求め、それを指してまた読み直す」
+ことを繰り返して作る。$N$ 手読みのとき、候補手のあとは $N-2$ 手読み、その次も $N-2$ 手読み、さらに $N-4$ 手読み……と、
+残りの手数に合わせて浅くしながら $N$ 手目まで続ける。直前の探索の結果(置換表)を使うので速いが、
+探索木の最善応手列そのものではなく、深い手ほど浅い読みで決めた手になる。
+\end{note}
+
+% ======================================================================
+\section{棋譜解析}
+
+\ui{棋譜解析}(\key{Ctrl}+\key{K})で、手順の全局面を固定の読み手数で解析する。
+
+\fig[0.55\linewidth]{dlg_analysis}{棋譜解析の設定}
+
+\noindent\begin{tabularx}{\linewidth}{lX}
+  \toprule
+  項目 & 意味 \\
+  \midrule
+  モデル・読み手数 & 解析に使う AI と、各局面の読み手数 \\
+  対象 & 表示中の手順 / 本譜 / すべての変化(全ノード) \\
+  手数 & 解析する手数の範囲 \\
+  1 局面の上限 & 1 局面にかける時間の上限 \\
+  解析し直す & チェックしないと、同じモデルで同じかより深く解析済みの局面は省略する \\
+  最善手の読み筋 & 各局面の最善手から始まる読み筋も求めて記録する(時間は 1.3〜1.5 倍ほど) \\
+  \bottomrule
+\end{tabularx}
+
+解析中は右下に進捗が出て、\ui{中止}でいつでも止められる(図\ref{fig:analysis_progress})。
+解析が終わった局面から順に棋譜リストとグラフに反映される。
+
+\fig[0.4\linewidth]{analysis_progress}{棋譜解析の進捗}
+
+\subsection{評価値グラフ}
+
+\fig{graph}{評価値グラフ。赤い縦線が表示中の局面}
+
+\ui{評価値グラフ}タブには、表示中の手順の評価値が手数ごとに描かれる。
+上半分が先手(白)有利、下半分が後手(黒)有利である。
+点の色は指した側(白・黒)で、\textcolor{orange}{橙}は疑問手、\textcolor{red}{赤}は悪手を表す。
+グラフをクリックするとその手数の局面へ移動する。
+\ui{表示}→\ui{グラフ: 評価値 / 勝率}で縦軸を勝率に切り替えられる。
+
+\subsection{解析レポートと悪手の判定}\label{sec:judge}
+
+\begin{figure}[H]\centering
+  \includegraphics[width=0.85\linewidth,trim=0 95 0 0,clip]{report}
+  \caption{解析レポート}\label{fig:report}
+\end{figure}
+
+\ui{解析レポート}タブには、先手・後手それぞれについて、最善手との一致率・平均勝率損失・悪手と疑問手の数と一覧が出る。
+その下には、悪手・疑問手ごとに\textbf{その局面での最善手と読み筋}が並ぶ(図\ref{fig:report_pv})。
+\ui{変化に追加}を押すと、悪手の代わりに最善手を指した手順が変化として棋譜に入るので、そのまま検討を続けられる。
+
+\fig[0.95\linewidth]{report_pv}{悪手・疑問手と、その局面での最善手の読み筋}
+
+一覧の手をクリックするとその局面へ移動する。
+
+判定は、\textbf{指した側から見た勝率が、指す前の局面と指した後の局面でどれだけ下がったか}で行う。
+
+\begin{center}
+\begin{tabular}{ll}
+  \toprule
+  勝率の下落 & 判定 \\
+  \midrule
+  20 ポイント以上 & 悪手 \\
+  10 ポイント以上 & 疑問手 \\
+  \bottomrule
+\end{tabular}
+\end{center}
+
+ただし、解析で最善手とされた手と一致した手は悪手・疑問手にしない。
+勝率は評価値 $s$(先手視点)から $100/(1+e^{-s/400})$ で求める。
+読み手数やモデルが混ざると比較の精度が下がるので、レポートの下に使われた解析の一覧が出る。
+
+% ======================================================================
+\section{対局}
+
+\ui{対局}(\key{Ctrl}+\key{G})で対局の設定を開く。
+
+\fig[0.6\linewidth]{dlg_game}{対局の設定。先手・後手で別々のモデルと強さを選べる}
+
+\begin{itemize}
+  \item 先手(白)・後手(黒)のそれぞれについて、\ui{人間}か\ui{AI}かを選ぶ。AI 同士の対局もできる。
+  \item AI の\ui{モデル}と\ui{強さ}は先後で別々に選べる。強さは難易度プリセット
+        (入門〜最強。局面の進行に応じて読み手数が変わる)か、\ui{N 手読み固定}である。
+  \item \ui{開始局面}で、初期局面からか、いま表示している局面から始めるかを選ぶ。
+        途中局面から AI と指し継ぐ研究に使える。
+  \item \ui{AI の評価値を棋譜に記録}にチェックすると、AI が考えた局面に評価値が残る。
+\end{itemize}
+
+\fig{game_running}{対局中。盤の下に対局バーが出る}
+
+対局中は盤の下に対局バーが出る。
+\ui{待った}を押すと、直前の自分(人間)の手番まで戻る(戻した手は棋譜に変化として残る)。
+\ui{中断}で対局をやめる。指した手はすべて棋譜ツリーに追加されるので、対局後そのまま検討・解析できる。
+
+\begin{note}
+対局中は棋譜の移動・検討・棋譜解析はできない。先に\ui{中断}すること。
+\end{note}
+
+% ======================================================================
+\section{棋譜ファイル}
+
+\begin{figure}[H]\centering
+  \begin{minipage}[t]{0.38\linewidth}\centering
+    \includegraphics[width=\linewidth]{menu_file}
+    \caption{ファイルメニュー}\label{fig:menu_file}
+  \end{minipage}\hfill
+  \begin{minipage}[t]{0.58\linewidth}\centering
+    \includegraphics[width=\linewidth]{dlg_paste}
+    \caption{棋譜の貼り付け}\label{fig:dlg_paste}
+  \end{minipage}
+\end{figure}
+
+\subsection{保存}
+
+\begin{description}[leftmargin=2em]
+  \item[保存(JSON)] 分岐・コメント・解析結果・対局者名をすべて含む正式な形式(\key{Ctrl}+\key{S})。
+  \item[保存(テキスト)] KIF 風のテキスト。人が読めて、変化とコメントも含む。解析結果は含まない。
+  \item[棋譜をコピー] テキスト形式をクリップボードへ。
+  \item[表示中の手順をコピー] CLI と同じ \verb|{x, y}| 形式(0 始まり)の着手列をクリップボードへ。
+  \item[この局面の URL をコピー] \texttt{research/\#m=1122\ldots} の形の URL。開くとその手順が棋譜に追加され、その局面が表示される。
+\end{description}
+
+編集中の棋譜と表示中の局面は\textbf{ブラウザに自動保存}され、次に開いたときに復元される。
+
+\subsection{読み込み}
+
+\ui{棋譜を開く}(\key{Ctrl}+\key{O})、\ui{棋譜を貼り付け}(\key{Ctrl}+\key{Shift}+\key{V})、
+またはファイルを画面にドラッグ\&ドロップする。読み込める形式は次のとおり。
+
+\noindent\begin{tabularx}{\linewidth}{lX}
+  \toprule
+  形式 & 例・説明 \\
+  \midrule
+  JSON & この GUI で保存したもの(\verb|"format": "yonmoku-kifu"|) \\
+  テキスト & この GUI で保存した KIF 風テキスト(\verb|手数----指手|・\verb|変化：N手| を含む) \\
+  CLI の着手列 & \verb|{0, 1}, {2, 3}, ...|(0 始まり。CLI の \verb|hands :| 出力をそのまま貼れる) \\
+  1 始まりの座標 & \verb|(1,2) (3,4) ...| または \verb|12 34 ...| \\
+  定跡ファイル & \verb|{{...}}| の行が複数あるもの(\texttt{unique\_openings\_4.txt} など)。
+                 全行を 1 本の木に統合し、共通の手順は共有される \\
+  \bottomrule
+\end{tabularx}
+
+貼り付け時に\ui{今の棋譜に変化として統合する}にチェックを入れると、今の棋譜を残したまま変化として足し込む。
+
+\subsection{棋譜情報}
+
+\ui{ファイル}→\ui{棋譜情報の編集}で、先手・後手の対局者名、棋戦名、日時を設定できる。
+対局を始めると対局者名は自動で入る。
+
+% ======================================================================
+\section{AI モデル}\label{sec:model}
+
+検討・棋譜解析・対局(先後それぞれ)で、使う AI モデルを選べる。
+現在のモデルは次の 5 つで、いずれも WASM エンジンに組み込まれている。
+
+\begin{center}\small
+\begin{tabular}{lll}
+  \toprule
+  モデル & 探索エンジン & 重み \\
+  \midrule
+  alpha / ver7.2(既定) & \texttt{main\_alpha\_pvs\_eval\_inc\_tbl\_id\_w} 相当 & 組み込み既定値 \\
+  alpha / ver8.1 & 同上 & \texttt{weights/alpha/ver8\_1.txt} \\
+  alpha / ver8.2 & 同上 & \texttt{weights/alpha/ver8\_2.txt} \\
+  alpha / ver8.2.5 & 同上 & \texttt{weights/alpha/ver8\_2\_5.txt} \\
+  core / ver1.0 & \texttt{main\_core2} 相当 & \texttt{weights/core/ver1\_0\_core.txt} \\
+  \bottomrule
+\end{tabular}
+\end{center}
+
+解析結果にはどのモデルで何手読んだかが記録されるので、あとからモデルを比べられる。
+
+\subsection{モデルを追加する(開発者向け)}
+
+\begin{enumerate}\raggedright
+  \item \textbf{既存エンジンの重みを追加する場合}:
+        重みファイルを \texttt{weights/} に置き、\texttt{code/web/engine\_api2.cpp} の \texttt{MODELS[]} に 1 行足して
+        \texttt{web/tools/build.ps1} で再ビルドする。研究盤のモデル一覧には自動で出る。
+  \item \textbf{別の AI を追加する場合}(別の WASM、ニューラルネット、サーバ上のエンジンなど):
+        \texttt{web/public/research/engines.js} の Backend インターフェース
+        (\texttt{init} / \texttt{analyze} / \texttt{bestMove})を満たすクラスを書き、\texttt{BACKENDS} に 1 行足す。
+        モデル選択欄にはバックエンドごとにまとめて表示される。
+\end{enumerate}
+
+% ======================================================================
+\section{補足}
+
+\subsection{キーボード操作の一覧}
+
+\begin{center}
+\begin{tabular}{ll}
+  \toprule
+  キー & 動作 \\
+  \midrule
+  \key{←} \key{→} \key{PageUp} \key{PageDown} \key{Home} \key{End} & 棋譜の移動 \\
+  \key{↑} \key{↓} & 変化の切り替え \\
+  \key{Delete} & この手以降を削除 \\
+  \key{V} & 2D / 3D 盤面の切り替え \\
+  \key{X} & 3D の透視モード \\
+  \key{F} & 盤面反転 \\
+  \key{Ctrl}+\key{E} & 検討の開始 / 停止 \\
+  \key{Ctrl}+\key{K} & 棋譜解析 \\
+  \key{Ctrl}+\key{G} & 対局 \\
+  \key{Ctrl}+\key{N} / \key{O} / \key{S} & 新規 / 開く / 保存(JSON) \\
+  \key{Ctrl}+\key{Shift}+\key{V} & 棋譜の貼り付け \\
+  \bottomrule
+\end{tabular}
+\end{center}
+
+\subsection{評価値について}
+
+\begin{itemize}
+  \item 評価値は常に先手(白)から見た値で、正なら白、負なら黒が有利。
+  \item 勝敗を読み切ったときは数値ではなく\ui{白 勝ち}\ui{黒 勝ち}と表示する。
+  \item 評価値は局面に付く値である。棋譜リストの評価値は「その手を指した後の局面」の値。
+  \item 評価関数は偶数手読みを前提にしているため、読み手数は常に偶数である。
+\end{itemize}
+
+\subsection{停止について}
+
+WebAssembly の探索は 1 つの深さを読み終えるまで中断できない。
+研究盤では、停止(局面の移動による検討の読み直し、棋譜解析の中止、待った、対局の中断)を指示してから
+0.3 秒以内に止まらなければ、エンジンを作り直して即座に止める。
+このとき置換表(読みの記憶)は捨てられるので、直後の読みは少し遅くなる。
+
+\end{document}

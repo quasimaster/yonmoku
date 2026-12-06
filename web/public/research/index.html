@@ -1,0 +1,350 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>立体四目並べ 研究盤</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%23c8a165'/%3E%3Ccircle cx='11' cy='11' r='6' fill='%23222'/%3E%3Ccircle cx='21' cy='21' r='6' fill='%23f4f1ea' stroke='%23555'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="./style.css">
+<!-- 3D 表示(board3d.js)が使う three.js。既存の 3D 対局版と同じ同梱版を読む -->
+<script type="importmap">
+{
+  "imports": {
+    "three": "../vendor/three.module.js",
+    "three/addons/controls/OrbitControls.js": "../vendor/OrbitControls.js"
+  }
+}
+</script>
+</head>
+<body>
+<div id="app">
+
+  <!-- ===== メニュー / ツールバー ===== -->
+  <header id="toolbar">
+    <div class="brand">立体四目並べ <b>研究盤</b></div>
+    <nav class="menus">
+      <div class="menu">
+        <button class="menu-btn">ファイル</button>
+        <div class="menu-pop">
+          <button data-cmd="new">新規棋譜<kbd>Ctrl+N</kbd></button>
+          <button data-cmd="open">棋譜を開く…<kbd>Ctrl+O</kbd></button>
+          <button data-cmd="paste">棋譜を貼り付け…<kbd>Ctrl+Shift+V</kbd></button>
+          <hr>
+          <button data-cmd="save-json">保存(JSON・分岐/解析込み)<kbd>Ctrl+S</kbd></button>
+          <button data-cmd="save-text">保存(テキスト)</button>
+          <hr>
+          <button data-cmd="copy-text">棋譜をコピー(テキスト)</button>
+          <button data-cmd="copy-moves">表示中の手順をコピー(CLI 形式 {x, y})</button>
+          <button data-cmd="copy-url">この局面の URL をコピー</button>
+          <hr>
+          <button data-cmd="meta">棋譜情報の編集…</button>
+        </div>
+      </div>
+      <div class="menu">
+        <button class="menu-btn">編集</button>
+        <div class="menu-pop">
+          <button data-cmd="promote">この変化を本譜にする</button>
+          <button data-cmd="delete">この手以降を削除<kbd>Del</kbd></button>
+          <button data-cmd="clear-analysis">解析結果をすべて消去</button>
+        </div>
+      </div>
+      <div class="menu">
+        <button class="menu-btn">対局</button>
+        <div class="menu-pop">
+          <button data-cmd="game">対局を開始…<kbd>Ctrl+G</kbd></button>
+          <button data-cmd="game-stop">対局を中断</button>
+        </div>
+      </div>
+      <div class="menu">
+        <button class="menu-btn">検討・解析</button>
+        <div class="menu-pop">
+          <button data-cmd="consider">検討を開始 / 停止<kbd>Ctrl+E</kbd></button>
+          <button data-cmd="kifu-analysis">棋譜解析…<kbd>Ctrl+K</kbd></button>
+        </div>
+      </div>
+      <div class="menu">
+        <button class="menu-btn">表示</button>
+        <div class="menu-pop">
+          <button data-cmd="view-toggle">2D / 3D 盤面の切替<kbd>V</kbd></button>
+          <button data-cmd="flip">盤面反転<kbd>F</kbd></button>
+          <button data-cmd="toggle-reach">決勝点表示の切替</button>
+          <button data-cmd="toggle-xray">3D: 透視モードの切替<kbd>X</kbd></button>
+          <button data-cmd="reset-camera">3D: 視点リセット</button>
+          <button data-cmd="toggle-topview">俯瞰図の切替</button>
+          <button data-cmd="toggle-graphmode">グラフ: 評価値 / 勝率</button>
+        </div>
+      </div>
+      <div class="menu">
+        <button class="menu-btn">ヘルプ</button>
+        <div class="menu-pop">
+          <button data-cmd="help">操作方法</button>
+          <a href="../" class="menu-link">3D 対局版を開く</a>
+        </div>
+      </div>
+    </nav>
+    <div class="quick">
+      <button data-cmd="consider" id="q-consider" title="検討 (Ctrl+E)">▶ 検討</button>
+      <button data-cmd="kifu-analysis" title="棋譜解析 (Ctrl+K)">棋譜解析</button>
+      <button data-cmd="game" title="対局 (Ctrl+G)">対局</button>
+    </div>
+    <div id="engine-status" class="engine-status">エンジン起動中…</div>
+  </header>
+
+  <!-- ===== 本体 ===== -->
+  <main id="main">
+
+    <!-- 盤 -->
+    <section id="board-pane" class="pane">
+      <div class="view-toggle" role="group" aria-label="盤面の表示">
+        <button data-cmd="view-2d" id="view-2d" title="4 段を並べた 2D 盤 (V)">2D 盤面</button>
+        <button data-cmd="view-3d" id="view-3d" title="立体の 3D 盤 (V)">3D 盤面</button>
+        <span id="view3d-tools" class="view3d-tools hidden">
+          <label class="mini-check"><input type="checkbox" id="xray"> 透視</label>
+          <button data-cmd="reset-camera">視点リセット</button>
+          <span class="muted small">ドラッグで回転 / ホイールで拡大</span>
+        </span>
+      </div>
+
+      <div class="player-bar second" id="bar-second">
+        <span class="stone-icon b"></span><span class="pname" id="name-second">後手(黒)</span>
+        <span class="turn-flag">手番</span>
+      </div>
+
+      <div id="board-wrap">
+        <div id="layers"></div>
+        <div id="topview-wrap">
+          <div class="layer-title">俯瞰(列の積み上がり)</div>
+          <div id="topview"></div>
+        </div>
+      </div>
+      <div id="board3d" class="hidden"></div>
+
+      <div class="player-bar first" id="bar-first">
+        <span class="stone-icon w"></span><span class="pname" id="name-first">先手(白)</span>
+        <span class="turn-flag">手番</span>
+      </div>
+
+      <div id="evalbar-wrap" title="先手(白)から見た評価(検討・解析結果)。白い部分が先手の勝率">
+        <span id="eval-label" class="eval-label">評価値 —</span>
+        <div id="evalbar"><div id="evalbar-first"></div><div class="mid"></div></div>
+        <span id="eval-wr" class="eval-wr">—</span>
+      </div>
+
+      <div id="nav">
+        <button data-cmd="first" title="初手へ (Home)">|◀</button>
+        <button data-cmd="back5" title="5 手戻る">◀◀</button>
+        <button data-cmd="prev" title="1 手戻る (←)">◀</button>
+        <span id="pos-info" class="pos-info">0 手目</span>
+        <button data-cmd="next" title="1 手進む (→)">▶</button>
+        <button data-cmd="fwd5" title="5 手進む">▶▶</button>
+        <button data-cmd="last" title="最終手へ (End)">▶|</button>
+      </div>
+
+      <div id="game-bar" class="game-bar hidden">
+        <span id="game-info"></span>
+        <button data-cmd="matta">待った</button>
+        <button data-cmd="game-stop" class="danger">中断</button>
+      </div>
+      <div id="status-line" class="status-line"></div>
+    </section>
+
+    <!-- 棋譜 -->
+    <section id="kifu-pane" class="pane">
+      <div class="pane-title">
+        棋譜 <span id="kifu-title" class="muted"></span>
+        <span class="spacer"></span>
+        <label class="mini-check" title="解析結果から悪手・疑問手を付けます"><input type="checkbox" id="show-marks" checked> 悪手表示</label>
+      </div>
+      <div id="kifu-list-wrap">
+        <table id="kifu-list">
+          <thead><tr><th>手数</th><th>指手</th><th>評価値</th><th></th></tr></thead>
+          <tbody></tbody>
+        </table>
+      </div>
+      <div class="pane-title small">変化 <span id="var-info" class="muted"></span></div>
+      <ul id="var-list"></ul>
+      <div class="btnrow">
+        <button data-cmd="promote" title="この変化を本譜にする">本譜にする</button>
+        <button data-cmd="delete" title="この手以降を削除">この手以降を削除</button>
+      </div>
+      <div class="pane-title small">コメント</div>
+      <textarea id="comment" placeholder="この局面へのメモ(棋譜に保存されます)"></textarea>
+    </section>
+
+    <!-- 下段: 検討 + グラフ/ツリー -->
+    <section id="bottom" class="pane">
+      <div id="consider-pane">
+        <div class="pane-title">
+          検討 <span id="cons-state" class="tag"></span>
+          <span class="spacer"></span>
+          <button id="cons-toggle" data-cmd="consider" class="primary">検討開始</button>
+        </div>
+        <div class="cons-settings">
+          <label>モデル <select id="cons-model"></select></label>
+          <label>開始 <select id="cons-start"></select></label>
+          <label>上限 <select id="cons-max"></select></label>
+          <label>候補 <select id="cons-topk"></select></label>
+          <label>1 反復の上限 <select id="cons-limit"></select></label>
+          <label title="候補手を指したあと、互いに最善を尽くした場合の手順(読み筋)。別スレッドで並行して求めるので検討の速さは変わりません">読み筋 <select id="cons-pv">
+            <option value="all">全候補</option>
+            <option value="1">1 位のみ</option>
+            <option value="0">表示しない</option>
+          </select></label>
+          <label class="mini-check" title="毎回置換表を捨てて「N 手読みちょうど」の値を出します(遅い)"><input type="checkbox" id="cons-fresh"> 厳密</label>
+          <label class="mini-check" title="検討結果をこの局面の解析値として棋譜に記録します(評価値グラフに出ます)"><input type="checkbox" id="cons-record" checked> 棋譜に記録</label>
+        </div>
+        <div id="cons-summary" class="cons-summary">—</div>
+        <table id="cons-table" class="grid-table">
+          <thead><tr><th>#</th><th>指手</th><th>評価値</th><th>白勝率</th><th></th></tr></thead>
+          <tbody></tbody>
+        </table>
+        <p id="cons-note" class="note"></p>
+        <details id="cons-hist-wrap">
+          <summary>深化の推移</summary>
+          <table id="cons-hist" class="grid-table small">
+            <thead><tr><th>読み</th><th>最善手</th><th>評価値</th><th>時間</th><th>ノード</th></tr></thead>
+            <tbody></tbody>
+          </table>
+        </details>
+      </div>
+
+      <div id="side-tabs">
+        <div class="tabs">
+          <button class="tab active" data-tab="graph">評価値グラフ</button>
+          <button class="tab" data-tab="tree">分岐ツリー</button>
+          <button class="tab" data-tab="report">解析レポート</button>
+        </div>
+        <div class="tab-body" id="tab-graph">
+          <svg id="graph" preserveAspectRatio="none"></svg>
+          <div id="graph-legend" class="muted small"></div>
+        </div>
+        <div class="tab-body hidden" id="tab-tree">
+          <div id="tree-wrap"><svg id="tree"></svg></div>
+        </div>
+        <div class="tab-body hidden" id="tab-report">
+          <div id="report"></div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- ===== ダイアログ ===== -->
+  <dialog id="dlg-game" class="dlg">
+    <form method="dialog">
+      <h2>対局</h2>
+      <div class="side-grid">
+        <fieldset>
+          <legend>○ 先手(白)</legend>
+          <label><input type="radio" name="p0-type" value="human" checked> 人間</label>
+          <label><input type="radio" name="p0-type" value="ai"> AI</label>
+          <label>モデル <select id="g0-model"></select></label>
+          <label>強さ <select id="g0-strength"></select></label>
+        </fieldset>
+        <fieldset>
+          <legend>● 後手(黒)</legend>
+          <label><input type="radio" name="p1-type" value="human"> 人間</label>
+          <label><input type="radio" name="p1-type" value="ai" checked> AI</label>
+          <label>モデル <select id="g1-model"></select></label>
+          <label>強さ <select id="g1-strength"></select></label>
+        </fieldset>
+      </div>
+      <fieldset>
+        <legend>開始局面</legend>
+        <label><input type="radio" name="g-start" value="root" checked> 初期局面から</label>
+        <label><input type="radio" name="g-start" value="current"> 表示中の局面から</label>
+      </fieldset>
+      <label class="mini-check"><input type="checkbox" id="g-record" checked> AI の評価値を棋譜に記録</label>
+      <p class="note">指した手は棋譜ツリーに追加されます(既存の手と違えば新しい変化になります)。AI 同士の対局もできます。</p>
+      <div class="dlg-btns">
+        <button value="cancel">キャンセル</button>
+        <button value="ok" class="primary">対局開始</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="dlg-analysis" class="dlg">
+    <form method="dialog">
+      <h2>棋譜解析</h2>
+      <p class="note">各局面を固定の読み手数で解析し、評価値・最善手を棋譜に記録します。悪手・疑問手と一致率はレポートに出ます。</p>
+      <label>モデル <select id="a-model"></select></label>
+      <label>読み手数 <select id="a-ply"></select></label>
+      <label>対象 <select id="a-range">
+        <option value="line">表示中の手順</option>
+        <option value="main">本譜</option>
+        <option value="all">すべての変化(全ノード)</option>
+      </select></label>
+      <label>手数 <input type="number" id="a-from" min="0" max="64" value="0"> 〜 <input type="number" id="a-to" min="0" max="64" value="64"></label>
+      <label>1 局面の上限 <select id="a-limit"></select></label>
+      <label class="mini-check"><input type="checkbox" id="a-overwrite"> 解析済みの局面も解析し直す</label>
+      <label class="mini-check" title="各局面の最善手から始まる手順も求めて棋譜に記録します(時間は 1.3〜1.5 倍ほど)"><input type="checkbox" id="a-pv" checked> 最善手の読み筋も求める</label>
+      <div class="dlg-btns">
+        <button value="cancel">キャンセル</button>
+        <button value="ok" class="primary">解析開始</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="dlg-paste" class="dlg wide">
+    <form method="dialog">
+      <h2>棋譜を貼り付け</h2>
+      <p class="note">
+        読み込める形式: この GUI の保存形式(JSON / テキスト)、CLI の着手列 <code>{0, 1}, {2, 3}, …</code>(0 始まり)、
+        <code>(1,2) (3,4) …</code> や <code>12 34 …</code>(1 始まり)、定跡ファイル(<code>{{…}}</code> の行が複数 → 分岐として統合)。
+      </p>
+      <textarea id="paste-text" rows="12"></textarea>
+      <label class="mini-check"><input type="checkbox" id="paste-merge"> 今の棋譜に変化として統合する</label>
+      <div class="dlg-btns">
+        <button value="cancel">キャンセル</button>
+        <button value="ok" class="primary">読み込む</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="dlg-meta" class="dlg">
+    <form method="dialog">
+      <h2>棋譜情報</h2>
+      <label>先手 <input type="text" id="m-first"></label>
+      <label>後手 <input type="text" id="m-second"></label>
+      <label>棋戦 <input type="text" id="m-event"></label>
+      <label>日時 <input type="text" id="m-date"></label>
+      <div class="dlg-btns">
+        <button value="cancel">キャンセル</button>
+        <button value="ok" class="primary">OK</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="dlg-help" class="dlg wide">
+    <form method="dialog">
+      <h2>操作方法</h2>
+      <ul class="help">
+        <li><b>着手</b>: どの段のマスをクリックしても、その列 (x, y) に石が落ちます。今の局面と違う手を指すと新しい変化になります。</li>
+        <li><b>棋譜移動</b>: ← / → で 1 手、Home / End で先頭・末尾、↑ / ↓ でこの手の変化を切り替え。棋譜リスト・グラフ・ツリーのクリックでも移動できます。</li>
+        <li><b>検討</b>(Ctrl+E): 表示中の局面を反復深化で読み続け、上位の候補手を出します。局面を動かすと自動で読み直します。候補手の「指す」で変化として追加できます。</li>
+        <li><b>読み筋</b>: 各候補手の下に、その手を指したあと互いに最善を尽くした場合の手順が出ます。行にマウスを乗せると盤に薄く並び(数字が手順)、「読み筋を追加」で丸ごと変化にできます。</li>
+        <li><b>棋譜解析</b>(Ctrl+K): 手順の全局面を固定の読み手数で解析し、評価値グラフ・悪手/疑問手・一致率を出します。</li>
+        <li><b>対局</b>(Ctrl+G): 人間 / AI を先後それぞれに選べます。モデルも先後で別々に選べます。</li>
+        <li><b>先手・後手</b>: 先手が白 ○、後手が黒 ●(本文・C++ のコードと同じ)。</li>
+        <li><b>盤の見方(2D)</b>: 左から 1 段目(一番下)〜 4 段目。青枠が直前の手、点線の円が次に石が落ちるマス、▲ が決勝点(そこに置けば 4 つ並ぶマス。薄い ▲ は直下が空いている浮き決勝点)。数字のバッジは検討の候補順位。</li>
+        <li><b>3D 盤面</b>(V で切替): ドラッグで回転、ホイールで拡大、支柱をクリックで着手。候補手は金・銀・銅のリング、決勝点は小さな八面体。透視(X)で奥の石を透かせます。</li>
+        <li><b>評価値</b>: 常に先手(白)から見た値(+ なら白有利)。勝率は 400 を尺度にしたシグモイド。読み切ったときは「白 勝ち / 黒 勝ち」。</li>
+        <li><b>保存</b>: JSON は分岐・コメント・解析結果をすべて保存します。編集内容はブラウザにも自動保存されます。</li>
+      </ul>
+      <div class="dlg-btns"><button value="ok" class="primary">閉じる</button></div>
+    </form>
+  </dialog>
+
+  <input type="file" id="file-input" accept=".json,.txt,.kif,.ymk,text/plain,application/json" hidden>
+
+  <div id="progress" class="progress hidden">
+    <div class="progress-text" id="progress-text"></div>
+    <div class="progress-bar"><div id="progress-fill"></div></div>
+    <button data-cmd="analysis-stop">中止</button>
+  </div>
+
+  <div id="toast" class="toast hidden"></div>
+  <div id="boot" class="overlay"><div class="boot-box"><div class="spinner"></div><p id="boot-msg">エンジンを読み込んでいます…</p></div></div>
+</div>
+<script type="module" src="./app.js"></script>
+</body>
+</html>
