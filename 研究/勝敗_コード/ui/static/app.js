@@ -14,7 +14,8 @@ function el(tag, attrs = {}, ...kids) {
   e.append(...kids.filter((k) => k !== null && k !== undefined));
   return e;
 }
-function showError(m) { $('error').textContent = m || ''; $('error').hidden = !m; }
+let errNo = 0;                  // 出したエラーの通し番号
+function showError(m) { if (m) errNo++; $('error').textContent = m || ''; $('error').hidden = !m; }
 async function api(path, body) {
   let r;
   try {
@@ -49,7 +50,8 @@ function scheduleEditor(box, start, max) {
   draw();
   return { get() { const m = scheduleError(sch, max); if (m) throw new Error(m); return { default: sch.default, slots: sch.slots.map((s) => [...s]) }; } };
 }
-const guard = (fn) => async (...a) => { try { const r = await fn(...a); showError(''); return r; } catch (e) { showError(e.message); } };
+// うまくいったら前のエラーを消す。待っている間に別の操作が出したエラーは残す
+const guard = (fn) => async (...a) => { const no = errNo; try { const r = await fn(...a); if (no === errNo) showError(''); return r; } catch (e) { showError(e.message); } };
 const tag = (s) => el('span', { class: `tag s-${s.state}` }, s.label);
 const posLink = (seq, text) => el('a', { href: '#/pos/' + seq }, text ?? (seq || '(空の盤)'));
 
@@ -152,6 +154,11 @@ const loadPos = guard(async (seq) => {
   await ensureBoard();
   if (id !== posReq) return;
   board.update(board3dState(p, seq.length === prev.length + 1 && seq.startsWith(prev)));
+  await readPos(seq, id);
+});
+// 台帳での状態を読んで描く
+async function readPos(seq, id) {
+  const p = play(seq);
   let r;
   try { r = await api('pos?seq=' + seq); } catch (e) { if (id === posReq) $('status').textContent = ''; throw e; }
   if (id !== posReq) return;
@@ -170,7 +177,7 @@ const loadPos = guard(async (seq) => {
   $('leanform').hidden = !env.lean || !!r.over || !['B', 'N', 'W', 'D'].includes(st.value);
   leanGoal = st.value === 'B' ? 'black' : 'notblack';
   $('leanmsg').textContent = (st.marks || []).includes('lean') ? 'この局面は Lean 検証済みです。' : st.value === 'W' || st.value === 'D' ? '検証するのは「黒勝ちでない」ことまでです。' : '';
-});
+}
 let gridArgs = null;
 function drawGrid(p, kids) {
   gridArgs = [p, kids];
@@ -267,7 +274,7 @@ $('run').addEventListener('submit', async (e) => {
     const r = await api('jobs', runBody());
     $('runmsg').textContent = '';
     sched = scheduleEditor($('sched'));          // 次の計算でも、本数を改めて入れてもらう
-    location.hash = '#/jobs/' + r.id;
+    openJob(r.id);
   } catch (x) { $('runmsg').textContent = x.message; } finally { if (b) b.disabled = false; }
 });
 
@@ -293,7 +300,7 @@ async function startLean(e, msg, form, body) {
     const r = await api('jobs', { kind: 'lean', ...body });
     $(msg).textContent = '';
     $(form).elements.n.value = '';
-    location.hash = '#/jobs/' + r.id;
+    openJob(r.id);
   } catch (x) { $(msg).textContent = x.message; } finally { if (b) b.disabled = false; }
 }
 $('leanform').addEventListener('submit', (e) => {
@@ -318,7 +325,7 @@ function leanCard(j, full) {
   const s = j.settings, t = j.status || {}, led = j.exit?.ledger;
   return el('div', { class: 'job' + (['running', 'importing'].includes(j.state) ? ' live' : '') },
     el('div', {}, el('b', {}, j.settled ? `${j.filed ? '終了' : '停止中'}: ${j.settled.label}と確定` : ST[j.state] || j.state), j.settled ? `(この計算自体は${j.verdict_label || ST[j.state]}。その後、台帳で確定。根拠: ${j.settled.basis})` : '', !j.settled && j.verdict_label && j.state !== 'running' ? el('span', { class: j.verdict === 'LEAN_NG' || j.verdict === 'LEAN_STUCK' ? 'ng' : null }, `: ${j.verdict_label}`) : '', '　',
-      s.mode === 'root' ? rootLink(s.seq) : '', `　${j.goal_label}　`, el('a', { href: '#/jobs/' + j.id }, '詳しく')),
+      s.mode === 'root' ? rootLink(s.seq) : '', `　${j.goal_label}　`, jobLink(j.id, '詳しく')),
     el('div', { class: 'note' }, `開始 ${j.created}${again(j)}　${s.mode === 'sample' ? `範囲 ${s.run || '台帳全体'}(元の計算 ${s.limit} 秒以内)　` : ''}時間 ${fmtSec(s.sec)}　本数 ${s.schedule.default}${s.schedule.slots.length ? `(${slotsText(s.schedule.slots)})` : ''}　メモリの見込み ${(j.mem / GB).toFixed(2)} GB`),
     el('div', {}, `経過 ${fmtSec(t.elapsed) || '—'}　${j.state === 'running' ? `遅くとも ${fmtClock(j.ends)} に終了　動いている本数 ${t.workers_active ?? 0}(今の目標 ${j.target_now})　` : ''}合格 ${t.leaves_done ?? 0} / ${t.leaves_total ?? '—'} 個`
       + `${t.leaves_split ? `　先の局面に分けた末端 ${t.leaves_split} 個` : ''}${t.skipped ? `　調べられなかった ${t.skipped} 個` : ''}`),
@@ -354,6 +361,11 @@ function openSched(j, resume = false) {
   $('scheddlg').showModal();
 }
 // 計算を始めた局面と、その手数(= 石の数)・手番
+const jobLink = (id, text) => el('a', { href: '#/jobs' + (id ? '/' + id : ''), onclick: (e) => {
+  if (e.ctrlKey || e.metaKey || e.shiftKey) return;      // 別のタブで開く操作は、ブラウザに任せる
+  e.preventDefault();
+  if (id) openJob(id); else closeJob();
+} }, text);
 const rootLink = (seq) => el('span', {}, posLink(seq), `(${seq.length} 手・${seq.length % 2 ? '白' : '黒'}番)`);
 function again(j) {
   const r = (j.attempts || []).filter((a) => (a.mode || 'run') === 'run');
@@ -407,7 +419,7 @@ function jobCard(j, full) {
   const pn = (v) => (v === undefined ? '—' : v === -1 ? '∞' : v);
   const led = j.exit?.ledger, chk = led?.checks || [];
   return el('div', { class: 'job' + (['running', 'importing'].includes(j.state) ? ' live' : '') },
-    el('div', {}, el('b', {}, j.settled ? `${j.filed ? '終了' : '停止中'}: ${j.settled.label}と確定` : ST[j.state] || j.state), j.settled ? `(この計算自体は${j.verdict_label || ST[j.state]}。その後、台帳で確定。根拠: ${j.settled.basis})` : '', !j.settled && j.verdict_label && j.state !== 'running' ? `: ${j.verdict_label}` : '', '　', rootLink(s.seq), `　${j.goal_label}　`, el('a', { href: '#/jobs/' + j.id }, '詳しく')),
+    el('div', {}, el('b', {}, j.settled ? `${j.filed ? '終了' : '停止中'}: ${j.settled.label}と確定` : ST[j.state] || j.state), j.settled ? `(この計算自体は${j.verdict_label || ST[j.state]}。その後、台帳で確定。根拠: ${j.settled.basis})` : '', !j.settled && j.verdict_label && j.state !== 'running' ? `: ${j.verdict_label}` : '', '　', rootLink(s.seq), `　${j.goal_label}　`, jobLink(j.id, '詳しく')),
     el('div', { class: 'note' }, `開始 ${j.created}${again(j)}　葉 ${s.leaf}　モデル ${s.model_id}　候補 ${s.cand} 手　時間 ${fmtSec(s.sec)}　本数 ${s.schedule.default}${s.schedule.slots.length ? `(${slotsText(s.schedule.slots)})` : ''}　メモリの見込み ${(j.mem / GB).toFixed(2)} GB`),
     el('div', {}, `経過 ${fmtSec(t.elapsed) || '—'}　${j.state === 'running' ? `遅くとも ${fmtClock(j.ends)} に終了　` : ''}動いている葉 ${t.workers_active ?? '—'}(今の目標 ${j.target_now})　証明数 ${pn(t.pn)}　反証数 ${pn(t.dn)}　解いた葉 ${t.leaves_solved ?? '—'}　節点 ${(t.nodes ?? 0).toLocaleString()}`),
     t.current?.length && j.state === 'running' ? el('div', { class: 'note seq' }, '解いている局面: ' + t.current.join(' ')) : null,
@@ -418,7 +430,7 @@ function jobCard(j, full) {
     full ? el('div', {}, foundList(j.found), el('p', { class: 'note' }, `実行フォルダ: ${j.dir}`), el('pre', {}, j.log || '(記録なし)'), el('pre', {}, j.outer_log || '(探索器の記録なし)')) : null);
 }
 // 状態ごとのタブ。エラーで止まった計算は、再開できるので「停止中」に入れる
-const JOB_TABS = { run: ['実行中', ['running', 'importing'], '今、実行中の計算はありません。「局面」の画面から始めます。'],
+const JOB_TABS = { run: ['実行中', ['running', 'importing'], '今、実行中の計算はありません。上の「この局面から計算する」から始めます。'],
   stop: ['停止中', ['stopped', 'error'], '停止中の計算はありません。'], done: ['終了', ['done'], '終了した計算はありません。'] };
 // 止まったあと局面の勝敗が台帳で確定した計算(settled)は、人が「終了に移す」を押したら(filed)「終了」に入れる
 const jobGroup = (j) => (j.settled && j.filed ? 'done' : Object.keys(JOB_TABS).find((k) => JOB_TABS[k][1].includes(j.state)) || 'stop');
@@ -439,18 +451,24 @@ for (const k of Object.keys(JOB_TABS)) $('jt-' + k).onclick = () => {
   jobTab = k;
   $('job').replaceChildren();
   drawJobs();
-  location.hash = openBy[k] ? '#/jobs/' + openBy[k] : '#/jobs';       // そのタブで開いていた詳しい記録を、また出す
+  setOpen(openBy[k]);       // そのタブで開いていた詳しい記録を、また出す
+  loadJobs();
 };
 let jobShow = false;          // 詳しい記録を開いた直後だけ、そこまで動かす
-let jobReq = 0, jobDrawn = 0;
+// 開いている詳しい記録は、見ている局面とは別に覚える(ページを再読み込みしても残す)
+function setOpen(id) { jobOpen = id; globalThis.sessionStorage?.setItem('job', id || ''); }
+function openJob(id) { setOpen(id); jobShow = true; return loadJobs(); }
+function closeJob() { setOpen(null); openBy[jobTab] = null; return loadJobs(); }
+let jobReq = 0, jobDrawn = 0, ledgerSig = null;
 async function refreshJobs() {
   const my = ++jobReq;
   const [js, e] = await Promise.all([api('jobs'), api('env')]);
-  const want = jobOpen, fq = want ? foundQuery(want) : '', one = want ? await api('jobs/' + want + fq) : null;
+  const want = jobOpen, fq = want ? foundQuery(want) : '', one = want ? await api('jobs/' + want + fq).catch((x) => { if (js.some((j) => j.id === want)) throw x; return null; }) : null;
   if (my < jobDrawn) return;                       // もっと新しい返事を描いたあとに届いた、古い返事
   if (want !== jobOpen) return;                    // 読んでいる間に、別の記録かタブに変わった(そちらの読み込みが描く)
   if (want && fq !== foundQuery(want)) return;     // 読んでいる間に、石数かページを変えた
   jobDrawn = my;
+  if (want && !one) setOpen(null);                 // もう無い計算の記録
   env = e;
   drawEnv();
   const now = env.own.reduce((a, o) => a + o.now, 0), dv = env.devui.reduce((a, d) => a + d.now, 0);
@@ -467,11 +485,24 @@ async function refreshJobs() {
   }
   if (one) openBy[jobTab] = one.id;
   drawJobs();
-  $('job').replaceChildren(...(one ? [el('h2', {}, '詳しい記録　', el('a', { href: '#/jobs' }, '閉じる')), jobCard(one, true)] : []));
-  if (one && jobShow) $('job').scrollIntoView?.({ block: 'nearest' });
+  $('job').replaceChildren(...(one ? [el('h2', {}, '詳しい記録　', jobLink(null, '閉じる')), jobCard(one, true)] : []));
+  if (one && jobShow) $('job').scrollIntoView?.({ block: 'start' });
   jobShow = false;
+  // 計算の結果が台帳に入ったら、見ている局面の状態も読み直す
+  const sig = js.filter((j) => j.exit?.ledger && !['running', 'importing'].includes(j.state)).map((j) => j.id + (j.attempts || []).length).sort().join();
+  const changed = ledgerSig !== null && sig !== ledgerSig;
+  ledgerSig = sig;
+  if (changed) await readPos(cur, posReq);
 }
-const loadJobs = guard(refreshJobs);
+// 3 秒ごとに呼ばれるので、うまくいっても、ほかの操作のエラーは消さない
+let jobErr = '';
+async function loadJobs() {
+  try {
+    await refreshJobs();
+    if (jobErr && $('error').textContent === jobErr) showError('');
+    jobErr = '';
+  } catch (e) { jobErr = e.message; showError(jobErr); }
+}
 
 // ---- 共通 ----
 function drawEnv() {
@@ -484,22 +515,37 @@ function fillForm() {
   for (const sel of [f.model, $('evalform').elements.model]) sel.replaceChildren(...env.models.map((m) => el('option', { value: m.id }, m.label)));
   sched = scheduleEditor($('sched'));
 }
-function route() {
+// 「局面」の画面に、盤・局面の情報・計算をまとめて出す。#/jobs と #/jobs/番号 は、その画面の「計算」の所を開く
+let posLoaded = false;
+async function route() {
   const [, tab = 'list', arg = ''] = (location.hash || '#/list').split('/');
-  const t = ['list', 'pos', 'jobs'].includes(tab) ? tab : 'list';
-  for (const x of ['list', 'pos', 'jobs']) {
+  const t = tab === 'jobs' || tab === 'pos' ? 'pos' : 'list', came = $('tab-pos').hidden;
+  for (const x of ['list', 'pos']) {
     $('tab-' + x).hidden = x !== t;
     document.querySelector(`[data-tab=${x}]`).classList.toggle('on', x === t);
   }
-  if (t === 'pos') loadPos(clean(decodeURIComponent(arg)));
   board?.setVisible(t === 'pos');
-  document.querySelector('[data-tab=pos]').href = '#/pos/' + cur;
   if (t === 'list') { loadOverview(); if (!$('rows').childElementCount) loadList(); }
-  if (t === 'jobs') { jobShow = !!arg && arg !== jobOpen; jobOpen = arg || null; if (!arg) openBy[jobTab] = null; loadJobs(); }
-  // ほかの画面から「計算」に戻ると、開いていた詳しい記録をまた出す。「計算」の画面で押すと閉じる
-  document.querySelector('[data-tab=jobs]').href = t !== 'jobs' && jobOpen ? '#/jobs/' + jobOpen : '#/jobs';
+  if (tab === 'pos') {
+    posLoaded = true;
+    const seq = clean(decodeURIComponent(arg)), done = loadPos(seq);
+    document.querySelector('[data-tab=pos]').href = '#/pos/' + cur;
+    await Promise.all([done, came ? loadJobs() : null]);
+  }
+  if (tab === 'jobs') {
+    history.replaceState(null, '', '#/pos/' + cur);      // 見ている局面は変えない
+    if (!posLoaded) { posLoaded = true; await loadPos(cur); }
+    if (arg) await openJob(arg); else { await loadJobs(); showJobs(); }
+  }
 }
+function showJobs() { $('jobpane').scrollIntoView?.({ block: 'start' }); }
+// 縦に並ぶ狭い画面では、計算の所で手順を押すと盤が見えないので、盤まで動かす
+$('jobpane').addEventListener('click', (e) => {
+  const a = e.target.closest?.('a');
+  if (a?.getAttribute('href').startsWith('#/pos/') && $('board3d').getBoundingClientRect().bottom < 0) $('board3d').scrollIntoView({ block: 'start' });
+});
+jobOpen = globalThis.sessionStorage?.getItem('job') || null;
 window.addEventListener('hashchange', route);
-setInterval(() => { if (!$('tab-jobs').hidden && !document.hidden) loadJobs(); }, 3000);
+setInterval(() => { if (!$('tab-pos').hidden && !document.hidden) loadJobs(); }, 3000);
 await guard(async () => { env = await api('env'); drawEnv(); fillForm(); setSkip4(!!env.config.list_skip_four); })();
 route();

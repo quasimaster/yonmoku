@@ -10,23 +10,30 @@ nav a.on { background: var(--accent); color: #fff; }
 #error { background: #fde8e6; border: 1px solid #c0392b; color: #8e2015; margin: 8px 16px; padding: 6px 12px; white-space: pre-wrap; }
 [hidden] { display: none !important; }
 main { padding: 10px 16px; }
-#tab-pos { display: grid; grid-template-columns: minmax(340px, 520px) minmax(0, 1fr); gap: 20px; }
-@media (max-width: 860px) { #tab-pos { grid-template-columns: minmax(0, 1fr); } }
+#tab-pos { display: grid; grid-template-columns: minmax(340px, 480px) minmax(0, 1fr); gap: 20px; }
+/* 右側(局面の情報と計算)を送っても、盤は左に見えたままにする */
+#tab-pos > .left { position: sticky; top: 0; align-self: start; max-height: 100vh; overflow-y: auto; padding: 4px 0; }
+@media (max-width: 860px) { #tab-pos { grid-template-columns: minmax(0, 1fr); } #tab-pos > .left { position: static; max-height: none; } }
+#jobpane { border-top: 3px solid var(--line); margin-top: 20px; }
 input, select, button { font: inherit; padding: 2px 6px; }
 button { cursor: pointer; }
 input[type=number] { width: 70px; }
 .seq, #seq { font-family: Consolas, monospace; overflow-wrap: anywhere; }
-#filter, #run, #evalform, .box { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; }
-#run, #evalform, .box { border: 1px solid var(--line); background: #fff; padding: 4px 12px 8px; border-radius: 6px; margin-top: 12px; }
-.box > h2, .box > div, .box > p, #run > h2, #run > div, #run > p, #run > ul, #evalform > h2, #evalform > div, #evalform > p { width: 100%; margin: 4px 0; }
-#run p, #evalform p, .box p { margin: 4px 0; }
+#filter, #evalform, .fields { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; }
+#run, #evalform, .box { border: 1px solid var(--line); background: #fff; padding: 4px 12px; border-radius: 6px; margin-top: 10px; }
+summary { cursor: pointer; }
+summary h2 { display: inline; }
+.fields { padding: 6px 0 4px; }
+.fields > p:empty, .fields > ul:empty { display: none; }
+.fields > div, .fields > p, .fields > ul, #evalform > h2, #evalform > div, #evalform > p { width: 100%; margin: 4px 0; }
+#evalform p, .fields p { margin: 4px 0; }
 #est { padding-left: 20px; }
 .slot { margin: 4px 0; }
 dialog { border: 1px solid var(--line); border-radius: 6px; max-width: 560px; }
 .goal label { display: block; }
 .pager { margin: 10px 0; display: flex; gap: 12px; align-items: center; }
 .bar { margin: 6px 0; display: flex; gap: 6px; flex-wrap: wrap; }
-#board3d { height: 400px; border: 1px solid var(--line); background: #f3efe6; }
+#board3d { height: clamp(200px, calc(100vh - 460px), 400px); border: 1px solid var(--line); background: #f3efe6; }
 .board3d-canvas { width: 100%; height: 100%; display: block; }
 #grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; margin-top: 8px; }
 #grid button { min-height: 62px; padding: 3px; line-height: 1.25; font-size: 12px; border-radius: 4px; }

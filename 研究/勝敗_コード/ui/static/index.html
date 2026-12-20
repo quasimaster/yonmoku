@@ -15,8 +15,7 @@
   <h1>立体四目 勝敗研究</h1>
   <nav>
     <a href="#/list" data-tab="list">台帳</a>
-    <a href="#/pos/" data-tab="pos">局面</a>
-    <a href="#/jobs" data-tab="jobs">計算</a>
+    <a href="#/pos/" data-tab="pos">局面・計算</a>
   </nav>
   <div id="envline"></div>
 </header>
@@ -64,15 +63,16 @@
       <div id="evalout" role="status"></div>
     </form>
     <form id="leanform" class="box" hidden>
-      <h2>Lean で検証する</h2>
+      <details><summary><h2>Lean で検証する</h2></summary><div class="fields">
       <p class="note">この局面の結論を、証明に使う末端から順に、正しさを Lean で証明した検査器に通します。探索より後に、確かめたい局面だけに使います。</p>
       <label>スレッド数(必須) <input name="n" type="number" min="1" step="1" required></label>
       <label>時間(分) <input name="min" type="number" min="1" step="1" value="60"></label>
       <div><button type="button" id="leancheck">必要な検査を調べる</button> <button>Lean で検証する</button></div>
       <p id="leanmsg" role="status"></p>
+      </div></details>
     </form>
     <form id="run">
-      <h2>この局面から計算する</h2>
+      <details><summary><h2>この局面から計算する</h2></summary><div class="fields">
       <div class="goal"><label><input type="radio" name="goal" value="black" checked> 先手必勝を仮定(黒は候補の手、白は全手)</label>
         <label><input type="radio" name="goal" value="notblack"> 後手が負けないを仮定(白は候補の手、黒は全手)</label></div>
       <div id="sched"></div>
@@ -86,33 +86,36 @@
       <p class="note">調べるボタンは、計算を始めずに、空きメモリが足りるかと、かかる時間の目安を確かめます。スレッド数に上限はありません。この PC の論理スレッド数を超えるときは注意を出します。</p>
       <p id="runmsg" role="status"></p>
       <ul id="est"></ul>
+      </div></details>
     </form>
     <h2>根拠</h2>
     <div id="ev"></div>
+    <section id="jobpane" aria-labelledby="jobpanet">
+      <h2 id="jobpanet">計算</h2>
+      <p id="usage"></p>
+      <div class="jobtabs" role="tablist" aria-label="計算の状態">
+        <button type="button" role="tab" id="jt-run" aria-controls="jobs">実行中</button>
+        <button type="button" role="tab" id="jt-stop" aria-controls="jobs">停止中</button>
+        <button type="button" role="tab" id="jt-done" aria-controls="jobs">終了</button>
+      </div>
+      <div id="job"></div>
+      <div id="jobs" role="tabpanel"></div>
+      <form id="sampleform" class="box">
+        <details><summary><h2>Lean で抜き取り検査</h2></summary><div class="fields">
+        <p class="note">探索器が解いた局面から無作為に選んで検証します。探索器に誤りがあれば、ここで見つかることがあります。</p>
+        <label>個数 <input name="count" type="number" min="1" max="1000" value="20"></label>
+        <label>元の計算が <input name="limit" type="number" min="1" value="60"> 秒以内だった局面</label>
+        <label>範囲 <select name="run"><option value="">台帳全体</option></select></label>
+        <label>スレッド数(必須) <input name="n" type="number" min="1" step="1" required></label>
+        <label>時間(分) <input name="min" type="number" min="1" value="30"></label>
+        <button>抜き取り検査を始める</button>
+        <p id="samplemsg" role="status"></p>
+      </div></details>
+    </form>
+    </section>
   </section>
 </main>
 
-<main id="tab-jobs" hidden>
-  <p id="usage"></p>
-  <div class="jobtabs" role="tablist" aria-label="計算の状態">
-    <button type="button" role="tab" id="jt-run" aria-controls="jobs">実行中</button>
-    <button type="button" role="tab" id="jt-stop" aria-controls="jobs">停止中</button>
-    <button type="button" role="tab" id="jt-done" aria-controls="jobs">終了</button>
-  </div>
-  <div id="job"></div>
-  <div id="jobs" role="tabpanel"></div>
-  <form id="sampleform" class="box">
-    <h2>Lean で抜き取り検査</h2>
-    <p class="note">探索器が解いた局面から無作為に選んで検証します。探索器に誤りがあれば、ここで見つかることがあります。</p>
-    <label>個数 <input name="count" type="number" min="1" max="1000" value="20"></label>
-    <label>元の計算が <input name="limit" type="number" min="1" value="60"> 秒以内だった局面</label>
-    <label>範囲 <select name="run"><option value="">台帳全体</option></select></label>
-    <label>スレッド数(必須) <input name="n" type="number" min="1" step="1" required></label>
-    <label>時間(分) <input name="min" type="number" min="1" value="30"></label>
-    <button>抜き取り検査を始める</button>
-    <p id="samplemsg" role="status"></p>
-  </form>
-</main>
 <dialog id="scheddlg" aria-labelledby="scheddlgt">
   <h2 id="scheddlgt">本数を変える</h2>
   <div id="scheddlgbody"></div>
