@@ -61,7 +61,7 @@ $flags = @(
     "-sALLOW_MEMORY_GROWTH=1", "-sINITIAL_MEMORY=128MB", "-sMAXIMUM_MEMORY=512MB",
     "-sMODULARIZE=1", "-sEXPORT_ES6=1", "-sEXPORT_NAME=YonmokuModule",
     "-sENVIRONMENT=web,worker,node",
-    "-sEXPORTED_RUNTIME_METHODS=cwrap,ccall,UTF8ToString,HEAP32",
+    "-sEXPORTED_RUNTIME_METHODS=cwrap,ccall,UTF8ToString,HEAP32,FS",
     "-sEXPORTED_FUNCTIONS=@web/tools/exports.json"
 )
 
@@ -71,6 +71,17 @@ $out = "web/public/yonmoku.js"
 
 Push-Location $repo
 try {
+    # ★最終盤の判定表 (weights/endgame は Git に無い)  無いときだけ作る。公開用の gzip はコミットする
+    #   名前の末尾は元のファイルの sha256 の先頭 8 桁。表を変えたら web/public/endgame-table.js の名前も直すこと
+    $gz = "import gzip,hashlib,os,sys;s,d=sys.argv[1:];b=open(s,'rb').read();h=hashlib.sha256(b).hexdigest()[:8];assert h in d,h;os.makedirs(os.path.dirname(d),exist_ok=True);open(d,'wb').write(gzip.compress(b,9,mtime=0))"
+    foreach ($t in @(@("weights/endgame/atlas_e7.bin", "web/public/endgame/e7-9d80596f.bin.gz"),
+                     @("weights/endgame/atlas_canonical_compact_e8.bin", "web/public/endgame/e8-29078062.bin.gz"))) {
+        if (Test-Path $t[1]) { continue }
+        & $pythonExe -c $gz $t[0] $t[1]
+        if ($LASTEXITCODE -ne 0) { throw "判定表の圧縮に失敗しました: $($t[0])" }
+        Write-Host "created $($t[1])" -ForegroundColor Yellow
+    }
+
     Write-Host "building $out ..." -ForegroundColor Cyan
     & $pythonExe $emppPy @flags @defines $src -o $out
     if ($LASTEXITCODE -ne 0) { throw "em++ failed with exit code $LASTEXITCODE" }

@@ -41,6 +41,16 @@
 #ifndef USE_ENDGAME_CUT
 #define USE_ENDGAME_CUT 1
 #endif
+// turn>=45 で、最終盤の定理(code/endgame_rules.hpp。論理は Lean で証明済み)で確定した局面を打ち切る。-DUSE_ENDGAME_RULES=0 で従来と同じ。
+#ifndef USE_ENDGAME_RULES
+#define USE_ENDGAME_RULES 1
+#endif
+// turn>=57 の勝敗を判定表(code/endgame_table.hpp。表の値は Lean で検証済み)で確定し、それより深い読み直しを省く。59 手目以降の旧いゲート付き判定(USE_ENDGAME_CUT)は使われなくなる。
+// 表は weights/endgame/ から読む(--endgame-tables で変更可)。読めないときは対局を始めずに終了する。-DUSE_ENDGAME_TABLE=0 で使わない。
+#ifndef USE_ENDGAME_TABLE
+#define USE_ENDGAME_TABLE 1
+#endif
+
 #include <algorithm>
 #include "../../code/common.hpp"
 #include "../../code/board.hpp"
@@ -131,6 +141,7 @@ static vector<vector<pair<int, int> > > load_openings(const string& rel_path)
 struct Config
 {
 	string model, openings, run_dir, out_record, out_first, out_second, depth_str;
+	string endgame_tables = "weights/endgame";   // 判定表のフォルダ(UI はリポジトリの直下で起動する)
 	long long passes = 0;
 	int random = -1;
 	int max_threads = 0;
@@ -139,7 +150,8 @@ struct Config
 static const char* USAGE =
 	"usage: selfplay --model <weights/...bin|txt> --openings <unique_openings_N.txt> --passes <n>\n"
 	"                --depth-stages <1:7,27:15,29:33> --random <0-100> --run-dir <dir> --max-threads <n>\n"
-	"                --out-record <path> --out-first <path> --out-second <path>\n";
+	"                --out-record <path> --out-first <path> --out-second <path>\n"
+	"                [--endgame-tables <dir>]   (省略時 weights/endgame)\n";
 
 // 1 局分の記録(games.csv の 1 行)
 struct GameRow
@@ -457,6 +469,7 @@ int main(int argc, char** argv)
 		else if(a == "--out-record") cfg.out_record = need();
 		else if(a == "--out-first") cfg.out_first = need();
 		else if(a == "--out-second") cfg.out_second = need();
+		else if(a == "--endgame-tables") cfg.endgame_tables = need();
 		else { cerr << "知らない引数: " << a << "\n" << USAGE; return 2; }
 	}
 	if(cfg.model.empty() || cfg.openings.empty() || !cfg.passes || cfg.depth_str.empty() || cfg.random < 0 || cfg.run_dir.empty()
@@ -479,6 +492,14 @@ int main(int argc, char** argv)
 	const vector<vector<pair<int, int> > > openings = load_openings(cfg.openings);
 	if(openings.empty()) { cerr << "no openings; abort self-play" << endl; return 2; }
 	if((long long)openings.size() * cfg.passes > 2000000000LL) { cerr << "総試合数が大きすぎます" << endl; return 2; }
+
+#if USE_ENDGAME_TABLE
+	{
+		string err;
+		if(!g_endgame_table.load(cfg.endgame_tables, &err)) { cerr << "endgame table error: " << err << endl; return 1; }
+		cout << "endgame table: " << cfg.endgame_tables << " (sha256 OK)" << endl;
+	}
+#endif
 
 	const bool plane = fs::path(cfg.model).extension() == ".bin";
 	if(plane)

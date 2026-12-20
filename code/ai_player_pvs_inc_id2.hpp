@@ -77,6 +77,7 @@
 // 設計: docs/設計書/最終盤/implementation-plan-endgame-exact.md §3.3
 //   0 = 現行と完全同一(追記は一切効かない)
 //   1 = turn >= 59 で「R2 が厳密であると証明できる」局面を確定値で即 return し部分木を刈る
+//   ★USE_ENDGAME_TABLE=1 のときは 1 でも効かない(判定表が turn 57 以上を全部確定するので不要。下の打ち切りの条件を見ること)
 #ifndef USE_ENDGAME_CUT
 #define USE_ENDGAME_CUT 0
 #endif
@@ -104,6 +105,40 @@ static_assert(ENDGAME_UNIVERSAL_MAX_EMPTY >= 0 && ENDGAME_UNIVERSAL_MAX_EMPTY <=
 #define USE_ENDGAME_CUT62 0
 #endif
 
+// 最終盤の定理(endgame_rules.hpp。探索なしの判定)で確定した局面を打ち切る。既定 0 = 従来と完全に同一の挙動。
+//   devui/cpp/selfplay.cpp / web/engine_api2.cpp は 1 にしている。確定値は勝敗だけで、勝つまでの手数を含まない(±(INF - 100000) か 0)ので、
+//   勝敗は変わらないが、評価値の大きさと、同じ勝ちの手の中での選び方は変わることがある。
+#ifndef USE_ENDGAME_RULES
+#define USE_ENDGAME_RULES 0
+#endif
+#ifndef ENDGAME_RULES_MIN_TURN
+#define ENDGAME_RULES_MIN_TURN 45
+#endif
+#if USE_ENDGAME_RULES
+#include "endgame_rules.hpp"
+#endif
+
+// 最終盤の判定表(endgame_table.hpp)。turn 57 以上の勝敗が必ず決まる。既定 0 = 使わない。1 にしているのは devui/cpp/selfplay.cpp(Web 版は下の 2)。
+//   1 のとき、turn 59 以上の旧いゲート付き判定(USE_ENDGAME_CUT)は使わず、表だけで確定する。
+//   使うプログラムは、対局の前に g_endgame_table.load() を呼ぶこと(約 84 MB。全スレッドで共有する)。
+//   1 にすると、読みは次のどちらかで止まる(どちらも勝敗は厳密):
+//     - 葉が全部 turn 57 以上に届いた反復が終わった(それより深く読んでも勝敗は変わらない)
+//     - その反復で、手番側の勝ちか負けが確定した
+//   表なしで後者だけを入れてはならない。葉評価(turn 60・61)がゲートなしで勝敗を断定するので、誤ることがある。
+#ifndef USE_ENDGAME_TABLE
+#define USE_ENDGAME_TABLE 0
+#endif
+//   2 = 表を後から読む版(Web)。表を読み終えるまでは 0 と同じ、読み終えたら 1 と同じ挙動になる。
+//       途中で切り替わるので、読み終えたときに呼ぶ側が置換表を空にすること(表なしの評価が残ると、上の「どちらも厳密」が成り立たない)。
+#if USE_ENDGAME_TABLE
+#include "endgame_table.hpp"
+#endif
+#if USE_ENDGAME_TABLE == 2
+#define EG_TABLE_ON (g_endgame_table.loaded())
+#else
+#define EG_TABLE_ON (USE_ENDGAME_TABLE != 0)
+#endif
+
 // 打ち切りで得た値を TT に入れるときの depth。
 // 局面の真値(level に依存しない)なので、どの深さの probe からカットに使っても正しい。
 #ifndef EG_TT_DEPTH
@@ -116,7 +151,7 @@ static_assert(ENDGAME_UNIVERSAL_MAX_EMPTY >= 0 && ENDGAME_UNIVERSAL_MAX_EMPTY <=
 #define EG_SELFCHECK 0
 #endif
 
-#if USE_ENDGAME_CUT
+#if USE_ENDGAME_CUT || EG_SELFCHECK   // 自己検査の全読み(endgame_solve_exact)もこのヘッダにある
 #include "endgame_exact.hpp"
 #endif
 #if EG_SELFCHECK
@@ -220,8 +255,8 @@ struct AIPlayerPVSIncID2 : Player
 					// ここに来た時点で hand & rMe_raw == 0 かつ hand & rYou_raw == 0。
 					// = 「即座に置けるマスの上には双方どちらの決勝点も無い」= 研究の制約(C)。
 					// 制約(C) が成立する唯一の位置なので、厳密打ち切りの挿入点もここ 1点に限られる。
-#if USE_ENDGAME_CUT
-					if (turn >= 59)
+#if USE_ENDGAME_CUT && USE_ENDGAME_TABLE != 1   // 表があるときは使わない(表が turn 57 以上を全部確定する)
+					if (turn >= 59 && !EG_TABLE_ON)
 					{
 						const bool gated = endgame_gate(board, turn);
 						// フェーズ3(既定 OFF): turn=62 はゲート無しでも「勝敗を断定したときだけ」健全。
@@ -253,6 +288,49 @@ struct AIPlayerPVSIncID2 : Player
 						}
 					}
 					// ゲート不通過 = 確定できない → 何も断定せず現行の経路へ落ちる
+#endif
+#if USE_ENDGAME_RULES
+					if (turn >= ENDGAME_RULES_MIN_TURN && !(EG_TABLE_ON && turn >= 57))   // 表を使うときは 57 以上を表に任せる
+					{
+						int wdl;   // 手番側から見た +1 / 0 / -1
+						if (erfast::judge_mover(board.b.Me, board.b.You, turn, &wdl))
+						{
+#if EG_SELFCHECK
+							if (turn >= 53)   // 全読みが現実的な範囲だけ照合する
+							{
+								const int truth = endgame_solve_exact(board.b);
+								if (wdl != truth)
+								{
+									fprintf(stderr, "EG_SELFCHECK FAILED (rules): turn=%d wdl=%d truth=%d Me=%llu You=%llu\n",
+									        turn, wdl, truth, (unsigned long long)board.b.Me, (unsigned long long)board.b.You);
+									abort();
+								}
+								g_eg_check_count++;
+							}
+#endif
+							const int ev = wdl * (INF - 100000);
+							tt.store(key, ev, EG_TT_DEPTH, TT_EXACT, TT_NO_MOVE);
+							return ev;             // 厳密値なので level に関係なく部分木を丸ごと刈る
+						}
+					}
+#endif
+#if USE_ENDGAME_TABLE
+					if (EG_TABLE_ON && turn >= 57)
+					{
+						const int wdl = g_endgame_table.eval(board.b.Me, board.b.You, turn);   // 手番側から見た +1 / 0 / -1
+#if EG_SELFCHECK
+						if (wdl != endgame_solve_exact(board.b))
+						{
+							fprintf(stderr, "EG_SELFCHECK FAILED (table): turn=%d wdl=%d Me=%llu You=%llu\n",
+							        turn, wdl, (unsigned long long)board.b.Me, (unsigned long long)board.b.You);
+							abort();
+						}
+						g_eg_check_count++;
+#endif
+						const int ev = wdl * (INF - 100000);
+						tt.store(key, ev, EG_TT_DEPTH, TT_EXACT, TT_NO_MOVE);
+						return ev;                 // 厳密値
+					}
 #endif
 					if (level <= 0)
 					{
@@ -593,6 +671,10 @@ struct AIPlayerPVSIncID2 : Player
 			stable_sort(roots.begin(), roots.begin() + n,
 			            [](const pair<int, unsigned long long>& a, const pair<int, unsigned long long>& b)
 			            { return a.first > b.first; });
+#if USE_ENDGAME_TABLE
+			if (EG_TABLE_ON && turn + 1 + d >= 57) break;                               // 葉が全部 turn 57 以上 = mx は厳密
+			if (EG_TABLE_ON && (mx >= INF - 200000 || mx <= -(INF - 200000))) break;      // 勝ちか負けが確定した
+#endif
 		}
 		// ループ後、最終反復(N == N_target = level)の mx / mv がそのまま採用される。
 		// ----------------------------------------------------------------------
