@@ -1,0 +1,9 @@
+{
+  "port": 8765,
+  "build": {
+    "selfplay": "-std=c++17 -O3 -march=native -fopenmp -static",
+    "gd_plane": "-std=c++17 -O3 -march=native -fopenmp -static",
+    "gd_core": "-std=c++17 -O3 -fopenmp -static",
+    "gd_both": "-std=c++17 -O3 -fopenmp -static"
+  }
+}

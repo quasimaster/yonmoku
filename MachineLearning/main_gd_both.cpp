@@ -38,17 +38,27 @@
 // 調査: docs/設計書/評価関数パラメータ/investigation-training-filter.md
 // USE_LEAF_FILTER=0 でビルドすれば導入前と完全に同じ挙動に戻る。
 
-int evaluatesfir[100000][34] = {};
-int evaluatessec[100000][34] = {};
-int record[100001][65] = {};
+// 大きさは試合数で決まるので、行数を数えた後に alloc_games() で確保する(添字は 1〜試合数。0 で初期化)。
+static int (*evaluatesfir)[34] = nullptr;
+static int (*evaluatessec)[34] = nullptr;
+static int (*record)[65] = nullptr;
 
 const int pnum = 29;
-int A[100001][64][pnum+1];
+static int (*A)[64][pnum+1] = nullptr;
 
 // 探索が葉評価を呼ぶ局面か(= 制約C)。ai_player_pvs_inc_id.hpp:148-158 と同一条件。
 //   (hand & Board::reach(Me)) == 0 && (hand & Board::reach(You)) == 0
 // 設計: docs/設計書/評価関数パラメータ/investigation-training-filter.md
-bool leafC[100001][64] = {};
+static bool (*leafC)[64] = nullptr;
+
+// 試合数に合わせて配列を確保する。行 0 は使わない(1 行目の試合を添字 1 に入れる)。
+template<typename T> static bool alloc_rows(T *&p, size_t n) { p = (T*)calloc(n, sizeof(T)); return p != nullptr; }
+static bool alloc_games(int games)
+{
+	const size_t n = (size_t)games + 1;
+	return alloc_rows(evaluatesfir, n) && alloc_rows(evaluatessec, n) && alloc_rows(record, n)
+	    && alloc_rows(A, n) && alloc_rows(leafC, n);
+}
 
 // 制約C を満たさない局面(= 探索が評価関数を呼ばない局面)を学習から外すか。
 //   1 = 外す(既定)。A 行列もその分だけ作らないので構築も速くなる。
@@ -64,7 +74,8 @@ bool leafC[100001][64] = {};
 static const char *INPUT_FIRST_EVALUATE = "/yonmoku/teacher/first_evaluate_ver8_2.csv";
 static const char *INPUT_SECOND_EVALUATE = "/yonmoku/teacher/second_evaluate_ver8_2.csv";
 static const char *INPUT_RECORD          = "/yonmoku/teacher/record_ver8_2.csv";
-static const int   gameNum               = 93600;
+static int         gameNum               = 0;       // ★教師データの行数から求める(3 ファイルの行数が一致しなければエラー)。
+static const int   MAX_GAMES             = 1000000; // 試合数の上限(メモリを使い切らないための歯止め。必要なメモリは 1 試合あたり約 8.1 KB)
 
 // 出力する weights ファイルの name 行。weights/verX_Y.txt の name: に入る。
 static const char *WEIGHTS_NAME = "ver8.2.5";
@@ -73,6 +84,57 @@ static const char *WEIGHTS_NAME = "ver8.2.5";
 // 既存評価関数(29 本)のモデルは weights/alpha/ 配下に置く(core 付きは weights/core/。main_gd_core.cpp)。
 static const char *OUTPUT_WEIGHTS_PATH = "/yonmoku/GitHub/weights/alpha/ver8_2_5.txt";
 // ================================================================
+
+// ★コマンドライン引数(モデル開発 UI から使う)。
+//   省略した値は上の設定部の値。--trials / --threads を省略すると従来どおり omp_get_max_threads()。
+static int  TRIALS   = 0;       // 初期値を試す回数(0 = omp_get_max_threads())
+static int  THREADS  = 0;       // スレッド数(0 = TRIALS と同じ)
+static bool PROGRESS = false;   // --progress: UI 用の進捗行(@@P で始まる)を追加で出す。付けなければ出力は従来と同一
+static int  g_restart_arg[2] = {0, 0};   // --restart-fir / --restart-sec(0 = SIDES の値)
+static int  g_prog_s = 0, g_prog_b = 0;  // 進捗表示用: いま学習している側とバケット
+
+static const char *USAGE =
+	"usage: [--first <csv>] [--second <csv>] [--record <csv>] [--name <名前>] [--out <path>]\n"
+	"       [--restart-fir <n>] [--restart-sec <n>] [--trials <n>] [--threads <n>] [--progress]\n";
+
+static bool parse_args(int argc, char **argv)
+{
+	for(int i = 1; i < argc; i++)
+	{
+		const string a = argv[i];
+		if(a == "--progress") { PROGRESS = true; continue; }
+		if(i + 1 >= argc) { cerr << a << " の値がありません(または知らない引数)\n" << USAGE; return false; }
+		const char *v = argv[++i];
+		char *e = nullptr;
+		const long iv = strtol(v, &e, 10);
+		const bool is_int = e != v && *e == 0;
+		if(a == "--first") INPUT_FIRST_EVALUATE = v;
+		else if(a == "--second") INPUT_SECOND_EVALUATE = v;
+		else if(a == "--record") INPUT_RECORD = v;
+		else if(a == "--name") WEIGHTS_NAME = v;
+		else if(a == "--out") OUTPUT_WEIGHTS_PATH = v;
+		else if(a == "--restart-fir" || a == "--restart-sec")
+		{
+			if(!is_int || iv < 1 || iv > 1000000) { cerr << a << " は 1 以上の整数\n"; return false; }
+			g_restart_arg[a == "--restart-fir" ? 0 : 1] = (int)iv;
+		}
+		else if(a == "--trials") { if(!is_int || iv < 1 || iv > 100000) { cerr << "--trials は 1 以上の整数\n"; return false; } TRIALS = (int)iv; }
+		else if(a == "--threads") { if(!is_int || iv < 1 || iv > 4096) { cerr << "--threads は 1 以上の整数\n"; return false; } THREADS = (int)iv; }
+		else { cerr << "知らない引数: " << a << "\n" << USAGE; return false; }
+	}
+	return true;
+}
+
+// 教師データの行数(読み込み部と同じく getline の回数)。開けなければ -1。
+static long long count_lines(const char *path)
+{
+	std::ifstream ifs(path);
+	if(!ifs) return -1;
+	long long n = 0;
+	std::string line;
+	while(getline(ifs, line)) n++;
+	return n;
+}
 
 // 学習する側とバケットの定義。
 // turn_bucket は weights/README.md のとおり 先手 (turn-4)/14、後手 (turn-5)/14。
@@ -95,7 +157,7 @@ struct SideSpec
 	BucketSpec bucket[4];
 };
 
-static const SideSpec SIDES[2] =
+static SideSpec SIDES[2] =   // restart は --restart-fir / --restart-sec で上書きできる
 {
 	{"fir", 40, "evaluatessec", {{ 3, 17, "4~17"}, {17, 31, "18~31"}, {31, 45, "32~45"}, {45, 59, "46~59"}}},
 	{"sec", 40, "evaluatesfir", {{ 4, 18, "5~18"}, {18, 32, "19~32"}, {32, 46, "33~46"}, {46, 60, "47~60"}}},
@@ -104,22 +166,29 @@ static const SideSpec SIDES[2] =
 // 1 側 × 1 バケット分の勾配降下法。
 // 中身は main_gd_alpha_all.cpp:189-419 の複写(置換したのは teacher と restart のみ)。
 static void run_gd(const int rangeBegin, const int rangeEnd, const int restart,
-                   const int (*teacher)[34], const int threadNum,
+                   const int (*teacher)[34], const int trials, const int threadNum,
                    int bestOut[pnum], long double *bestLossOut)
 {
-	long double bestloss[threadNum][pnum + 1];
+	// ★trials = 初期値を試す回数、threadNum = 同時に動かすスレッド数(従来は両者が同じ = 1 スレッドで 1 試行)。
+	long double bestloss[trials][pnum + 1];
     //ここから最急降下法
-	# pragma omp parallel
+	// ★試行ごとの初期値を、並列計算に入る前に試行 0, 1, ... の順で引いておく(生成器・種・分布は従来のまま)。
+	//   試行 1 回なら従来の 1 スレッド実行と同じ値になる。複数スレッドが同時に rng を使うこともなくなる。
+	vector<vector<int> > init_param(trials, vector<int>(pnum));
+	{
+		uniform_int_distribution<int> dist(-1500, 1500);
+		for(int k = 0; k < trials; k++) for(int i = 0; i < pnum; i++) init_param[k][i] = dist(rng);
+	}
+	# pragma omp parallel for schedule(dynamic, 1) num_threads(threadNum)
+	for(int thread = 0; thread < trials; thread++)   // thread = 試行の番号(変数名は従来のまま)
     {
-		int thread = omp_get_thread_num();
         long double loss;
         long double firstloss;
         bestloss[thread][pnum] = INF;
 
-        uniform_int_distribution<int> dist(-1500, 1500);
 		int random_parameter[pnum] = {};
 
-		for(int i = 0; i < pnum; i++)random_parameter[i] = dist(rng);
+		for(int i = 0; i < pnum; i++)random_parameter[i] = init_param[thread][i];
 		for(int i = 0; i < pnum; i++)cout << random_parameter[i] << ",";
 		cout << endl;
 
@@ -249,6 +318,16 @@ static void run_gd(const int rangeBegin, const int rangeEnd, const int restart,
 				if(cnt == pnum) //収束判定
 				{
 					cout << "converge" << endl;
+					if(PROGRESS)
+					{
+						#pragma omp critical(progress_out)
+						{
+							cout << flush;
+							printf("@@P conv s=%d b=%d trial=%d restart=%d n=%d loss=%.3f first=%.3f\n", g_prog_s, g_prog_b, thread, t, n,
+							       (double)bestloss[thread][pnum], (double)firstloss);   // MinGW の printf は long double を扱えないので double で出す
+							fflush(stdout);
+						}
+					}
 					if(firstloss - bestloss[thread][pnum] > 0.1)//次に行く
 					{
 						cout << "\033[31mrefined\033[m" << endl;
@@ -304,6 +383,15 @@ static void run_gd(const int rangeBegin, const int rangeEnd, const int restart,
 			}
 			if(flag == true)break;
 		}
+		if(PROGRESS)
+		{
+			#pragma omp critical(progress_out)
+			{
+				cout << flush;
+				printf("@@P trial_done s=%d b=%d trial=%d loss=%.3f\n", g_prog_s, g_prog_b, thread, (double)bestloss[thread][pnum]);
+				fflush(stdout);
+			}
+		}
     }
 
 	int bestOne[pnum + 1];
@@ -314,7 +402,7 @@ static void run_gd(const int rangeBegin, const int rangeEnd, const int restart,
 	bestOne[pnum] = 0;
 	bestOneLoss = bestloss[0][pnum];
 
-	for(int m = 0; m < threadNum; m++)
+	for(int m = 0; m < trials; m++)
 	{
 		cout << "thread = " << m << ",  ";
 		for(int i = 0; i < pnum; i++)
@@ -403,8 +491,11 @@ static bool check_output_path(const char *path)
 	return true;
 }
 
-int main()
+int main(int argc, char **argv)
 {
+	if(!parse_args(argc, argv)) return 2;
+	for(int s = 0; s < 2; s++) if(g_restart_arg[s] > 0) SIDES[s].restart = g_restart_arg[s];
+
 	//コンソールの出力コードページを UTF-8 に合わせる(日本語の文字化け対策)
 	//下の確認メッセージも日本語なので、必ずここより前に呼ぶこと
 	enable_utf8_console();
@@ -413,6 +504,25 @@ int main()
 	if(!check_output_path(OUTPUT_WEIGHTS_PATH)) return 1;
 
 	init_lines();
+
+	{//★試合数 = 教師データの行数。3 ファイルの行数が一致しない・0 行・配列の上限を超える場合はエラー
+		const long long n1 = count_lines(INPUT_FIRST_EVALUATE), n2 = count_lines(INPUT_SECOND_EVALUATE), n3 = count_lines(INPUT_RECORD);
+		if(n1 < 0 || n2 < 0 || n3 < 0)
+		{
+			cerr << "教師データを開けません: " << (n1 < 0 ? INPUT_FIRST_EVALUATE : n2 < 0 ? INPUT_SECOND_EVALUATE : INPUT_RECORD) << endl;
+			return 1;
+		}
+		if(n1 != n2 || n1 != n3)
+		{
+			cerr << "教師データの行数が一致しません: record " << n3 << " / first_evaluate " << n1 << " / second_evaluate " << n2 << endl;
+			return 1;
+		}
+		if(n1 == 0) { cerr << "教師データが空です" << endl; return 1; }
+		if(n1 > MAX_GAMES) { cerr << "試合数 " << n1 << " が上限 " << MAX_GAMES << " を超えています" << endl; return 1; }
+		gameNum = (int)n1;
+		if(!alloc_games(gameNum)) { cerr << "メモリが足りません(試合数 " << gameNum << ")" << endl; return 1; }
+		cout << "gameNum = " << gameNum << " (教師データの行数)" << endl;
+	}
 
 	std::ifstream ifs_first_evaluate (INPUT_FIRST_EVALUATE);
 	std::ifstream ifs_second_evaluate (INPUT_SECOND_EVALUATE);
@@ -539,9 +649,14 @@ int main()
 #endif
     }
 
-    int threadNum = omp_get_max_threads();//ランダム初期値の生成回数
+    const int trials = TRIALS > 0 ? TRIALS : omp_get_max_threads();//ランダム初期値の生成回数(★--trials。既定は従来どおり)
+    int threadNum = THREADS > 0 ? THREADS : trials;//★--threads(既定 = 試行回数 = 従来どおり)
+    if(THREADS > omp_get_num_procs()) { cerr << "--threads は 1 ~ " << omp_get_num_procs() << "(この PC の論理コア数)" << endl; return 1; }
+    if(threadNum > trials) threadNum = trials;
 	omp_set_num_threads(threadNum);
     cout << "number of thread = " << threadNum << endl;
+    if(trials != threadNum) cout << "number of trials = " << trials << endl;
+    if(PROGRESS) { cout << flush; printf("@@P start games=%d trials=%d threads=%d\n", gameNum, trials, threadNum); fflush(stdout); }
 
 	int best[2][4][pnum] = {};
 	long double bestLoss[2][4] = {};
@@ -559,8 +674,11 @@ int main()
 			     << "  teacher = " << side.teacher_name << ", restart = " << side.restart << endl;
 			cout << "==================================================" << endl;
 
+			g_prog_s = s;
+			g_prog_b = b;
+			if(PROGRESS) { cout << flush; printf("@@P bucket s=%d b=%d trials=%d\n", s, b, trials); fflush(stdout); }
 			run_gd(side.bucket[b].begin, side.bucket[b].end, side.restart,
-			       teacher, threadNum, best[s][b], &bestLoss[s][b]);
+			       teacher, trials, threadNum, best[s][b], &bestLoss[s][b]);
 		}
 	}
 

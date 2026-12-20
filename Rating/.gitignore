@@ -1,0 +1,10 @@
+bin/
+test/
+__pycache__/
+
+# 計測の記録(使う人ごとに作られる)
+games/
+models.csv
+matches.csv
+ratings_history.csv
+ratings_latest.md
