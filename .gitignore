@@ -11,3 +11,12 @@ node_modules/
 # 機械学習の巨大な中間ファイル(GitHub の 100MB 制限超え)
 MachineLearning/tools/out/*.npz
 MachineLearning/tools/out/*.bin
+
+# ローカルの研究(先行研究の記録・結果・証明)。公開しない。
+# 研究/ は、公開すると決めたもの(勝敗研究 UI)だけを ! で戻す。前から管理しているファイルには影響しない。
+/研究/*
+!/研究/勝敗_コード/
+/研究/勝敗_コード/*
+!/研究/勝敗_コード/ui/
+/lean/
+/lean_agent/

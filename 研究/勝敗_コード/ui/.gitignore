@@ -1,0 +1,13 @@
+# 計算の記録と台帳(勝敗の結果)。公開しない
+data/
+runs/
+*.res
+*.proof
+*.sqlite*
+
+# この PC だけの設定(先行研究のフォルダの場所など)。公開しない
+config.local.json
+
+# ビルドと Python の中間ファイル
+*.exe
+__pycache__/

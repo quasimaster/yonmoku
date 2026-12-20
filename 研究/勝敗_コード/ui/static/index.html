@@ -1,0 +1,124 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>立体四目 勝敗研究</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="/style.css">
+<script type="importmap">
+{ "imports": { "three": "/web/vendor/three.module.js", "three/addons/controls/OrbitControls.js": "/web/vendor/OrbitControls.js" } }
+</script>
+</head>
+<body>
+<header>
+  <h1>立体四目 勝敗研究</h1>
+  <nav>
+    <a href="#/list" data-tab="list">台帳</a>
+    <a href="#/pos/" data-tab="pos">局面</a>
+    <a href="#/jobs" data-tab="jobs">計算</a>
+  </nav>
+  <div id="envline"></div>
+</header>
+<div id="error" role="alert" hidden></div>
+
+<main id="tab-list" hidden>
+  <p id="ov"></p>
+  <form id="filter">
+    <label>手順の頭 <input name="prefix" size="18" placeholder="05af" autocomplete="off"></label>
+    <label>石数 <input name="nmin" type="number" min="0" max="64" aria-label="石数の下限"> 〜 <input name="nmax" type="number" min="0" max="64" aria-label="石数の上限"></label>
+    <label>状態 <select name="state">
+      <option value="">分かっているもの</option><option value="B">黒勝ち</option><option value="NWD">黒勝ちでない(白勝ち・引き分けを含む)</option>
+      <option value="W">白勝ち</option><option value="D">引き分け</option><option value="open">未決(深い局面も出すとき)</option><option value="C">食い違い(深い局面も出すとき)</option></select></label>
+    <label>印 <select name="mark">
+      <option value="">すべて</option><option value="lean">Lean 検証済み</option><option value="strict">厳密(2 系統一致)</option><option value="checked">検査済</option><option value="single">探索器 1 系統</option>
+      <option value="derived">導出</option><option value="claim">未検査の木の記録</option><option value="cand">黒の候補の範囲で消えた</option><option value="candw">白の候補の範囲で消えた</option><option value="timeout">時間切れ</option></select></label>
+    <label><input type="checkbox" name="deep"> 隠した深い局面も出す</label>
+    <button>絞る</button>
+  </form>
+  <p class="note">より浅い既知の局面から来られる局面は隠れています。勝ちを見逃す手順で来られる場合も隠れます。</p>
+  <div class="bar" role="group" aria-label="最も浅い局面の数え方"><button id="modeall"></button><button id="modeskip"></button></div>
+  <div class="pager"><button data-page="-1">前の 50 件</button><span id="range"></span><button data-page="1">次の 50 件</button></div>
+  <div id="rows"></div>
+  <details id="ovdet"><summary>石数ごとの件数</summary><div id="ovtable"></div></details>
+  <details id="prdet"><summary>証明木の検査の記録</summary><div id="prtable" class="scroll"></div></details>
+</main>
+
+<main id="tab-pos" hidden>
+  <section class="left">
+    <form id="seqform"><label>手順 <input id="seq" size="34" autocomplete="off" spellcheck="false"></label> <button>表示</button></form>
+    <div class="bar"><button id="first">最初へ</button><button id="back">1 手戻す</button><button id="fwd">1 手進める</button><button id="xray">透かす</button><button id="cam">視点を戻す</button></div>
+    <div id="board3d"></div>
+    <div id="grid" role="group" aria-label="16 の手の状態"></div>
+    <p class="note">下の段が手前(y1)、左が x1。色は、その手を打ったあとの局面の状態です。モデルの評価をすると、手番の側から見て上位 2 手が緑、下位 2 手が桃色になります。</p>
+  </section>
+  <section class="right">
+    <div id="status"></div>
+    <div id="anc"></div>
+    <form id="evalform">
+      <h2>モデルの評価</h2>
+      <label>モデル <select name="model"></select></label>
+      <label>読む時間 <select name="sec"><option value="5">5 秒</option><option value="20">20 秒</option><option value="60">60 秒</option></select></label>
+      <button>評価する</button> <button type="button" id="evalclear" hidden>評価を消す</button>
+      <p class="note">どちらに傾いているかの参考です。証明ではないので、台帳には入りません。</p>
+      <div id="evalout" role="status"></div>
+    </form>
+    <form id="leanform" class="box" hidden>
+      <h2>Lean で検証する</h2>
+      <p class="note">この局面の結論を、証明に使う末端から順に、正しさを Lean で証明した検査器に通します。探索より後に、確かめたい局面だけに使います。</p>
+      <label>スレッド数(必須) <input name="n" type="number" min="1" step="1" required></label>
+      <label>時間(分) <input name="min" type="number" min="1" step="1" value="60"></label>
+      <div><button type="button" id="leancheck">必要な検査を調べる</button> <button>Lean で検証する</button></div>
+      <p id="leanmsg" role="status"></p>
+    </form>
+    <form id="run">
+      <h2>この局面から計算する</h2>
+      <div class="goal"><label><input type="radio" name="goal" value="black" checked> 先手必勝を仮定(黒は候補の手、白は全手)</label>
+        <label><input type="radio" name="goal" value="notblack"> 後手が負けないを仮定(白は候補の手、黒は全手)</label></div>
+      <div id="sched"></div>
+      <label>時間(分) <input name="min" type="number" min="1" step="1" value="60"></label>
+      <label>メモリ <select name="tt"></select></label>
+      <label>葉の探索器 <select name="leaf"></select></label>
+      <label>候補を出すモデル <select name="model"></select></label>
+      <label>候補の手数 <input name="cand" type="number" min="1" max="16" value="3"></label>
+      <label><input type="checkbox" name="known" checked> 台帳の既知の結果を使う</label>
+      <div><button type="button" id="check">始められるか・見込み時間を調べる</button> <button>計算を始める</button></div>
+      <p class="note">調べるボタンは、計算を始めずに、空きメモリが足りるかと、かかる時間の目安を確かめます。スレッド数に上限はありません。この PC の論理スレッド数を超えるときは注意を出します。</p>
+      <p id="runmsg" role="status"></p>
+      <ul id="est"></ul>
+    </form>
+    <h2>根拠</h2>
+    <div id="ev"></div>
+  </section>
+</main>
+
+<main id="tab-jobs" hidden>
+  <p id="usage"></p>
+  <div class="jobtabs" role="tablist" aria-label="計算の状態">
+    <button type="button" role="tab" id="jt-run" aria-controls="jobs">実行中</button>
+    <button type="button" role="tab" id="jt-stop" aria-controls="jobs">停止中</button>
+    <button type="button" role="tab" id="jt-done" aria-controls="jobs">終了</button>
+  </div>
+  <div id="job"></div>
+  <div id="jobs" role="tabpanel"></div>
+  <form id="sampleform" class="box">
+    <h2>Lean で抜き取り検査</h2>
+    <p class="note">探索器が解いた局面から無作為に選んで検証します。探索器に誤りがあれば、ここで見つかることがあります。</p>
+    <label>個数 <input name="count" type="number" min="1" max="1000" value="20"></label>
+    <label>元の計算が <input name="limit" type="number" min="1" value="60"> 秒以内だった局面</label>
+    <label>範囲 <select name="run"><option value="">台帳全体</option></select></label>
+    <label>スレッド数(必須) <input name="n" type="number" min="1" step="1" required></label>
+    <label>時間(分) <input name="min" type="number" min="1" value="30"></label>
+    <button>抜き取り検査を始める</button>
+    <p id="samplemsg" role="status"></p>
+  </form>
+</main>
+<dialog id="scheddlg" aria-labelledby="scheddlgt">
+  <h2 id="scheddlgt">本数を変える</h2>
+  <div id="scheddlgbody"></div>
+  <p id="scheddlgmsg" class="ng" role="alert"></p>
+  <div class="bar"><button id="scheddlgok">変更を反映</button><button id="scheddlgno">やめる</button></div>
+</dialog>
+<script type="module" src="/app.js"></script>
+</body>
+</html>

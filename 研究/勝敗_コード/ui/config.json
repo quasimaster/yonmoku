@@ -1,0 +1,7 @@
+{
+  "port": 8766,
+  "free_mem_margin_gb": 1.0,
+  "list_skip_four": false,
+  "leaf_mem_mb": {"20": 360, "21": 390, "22": 450, "23": 580},
+  "outer_mem_mb": 200
+}
