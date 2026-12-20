@@ -24,6 +24,7 @@
 //   { type:'bestmove', id, ok, sq, scoreFirst, winRateFirst, mate, ms, nodes, ply }
 //   { type:'error', id?, message }
 import YonmokuModule from '../yonmoku.js';
+import { loadEndgameTable } from '../endgame-table.js';
 
 let M = null;
 let api = null;
@@ -131,6 +132,20 @@ async function boot() {
 function useModel(index) {
   if (typeof index !== 'number' || index === api.modelCur()) return true;
   return api.setModel(index) === 0;
+}
+
+// 最終盤の判定表(約 31 MB)は、使う探索(core)で検討・対局を始めたときに裏で読む。届くまでは表なしで読む。
+// この Worker は停止のたびに作り直されるので、1 秒たっても使われているときだけ読む(すぐ捨てられる Worker で無駄に読まない)。
+// 読み筋専用の Worker では読まない(メモリが約 100 MB 増えるため)。
+let table = 0;   // 0 = まだ / 1 = 予約・読み込み中・済み
+function wantTable() {
+  if (table || api.modelName(api.modelCur()) === 'alpha') return;
+  table = 1;
+  setTimeout(() => loadEndgameTable(M).then(() => post({ type: 'table', ok: true }), (err) => {
+    table = 0;
+    console.warn('判定表なしで続けます:', err);
+    post({ type: 'table', ok: false });
+  }), 1000);
 }
 
 function loadMoves(moves) {
@@ -247,6 +262,7 @@ function startAnalyze(m) {
   if (!useModel(m.model)) return post({ type: 'end', id: m.id, reason: 'badmodel' });
   if (!loadMoves(m.moves)) return post({ type: 'end', id: m.id, reason: 'badmoves' });
   if (api.status() !== 0) return post({ type: 'end', id: m.id, reason: 'invalid' });
+  wantTable();
   api.setSeed(12345);
   let start = m.startPly | 0;
   if (start < 2) start = 2;
@@ -289,6 +305,7 @@ function bestMove(m) {
     if (r !== 0) return post({ type: 'bestmove', id: m.id, ok: false, reason: 'badschedule', code: r });
   }
   if (!loadMoves(m.moves)) return post({ type: 'bestmove', id: m.id, ok: false, reason: 'badmoves' });
+  wantTable();
   const ply = api.currentPly();
   const sq = api.analyze();
   if (sq < 0) return post({ type: 'bestmove', id: m.id, ok: false, reason: 'invalid' });

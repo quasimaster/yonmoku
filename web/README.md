@@ -75,6 +75,9 @@ web/
 │   ├── style.css
 │   ├── main.js             Three.js シーン + HUD(メインスレッド)
 │   ├── worker.js           探索エンジンを動かす Web Worker
+│   ├── endgame-table.js    最終盤の判定表を取得してエンジンに渡す(2 つの Worker が使う)
+│   ├── endgame/            判定表(gzip、約 31 MB) ← 生成物(コミットする)
+│   ├── _headers            Cloudflare Pages のキャッシュ設定(判定表だけ長期保存)
 │   ├── yonmoku.js          Emscripten glue      ← 生成物(コミットする)
 │   ├── yonmoku.wasm        エンジン本体          ← 生成物(コミットする。core 重みを埋め込み済み)
 │   ├── vendor/             Three.js(CDN 依存を避けて同梱。研究盤の 3D 表示も共用)
@@ -83,6 +86,7 @@ web/
 │   ├── test_node.mjs
 │   ├── test_worker.mjs
 │   ├── test_research.mjs
+│   ├── test_table.mjs
 │   └── bench_fixed.mjs
 ├── tools/                  ビルド用(公開しない)
 │   ├── build.ps1           WASM ビルドスクリプト(出力先は public/)
@@ -98,6 +102,11 @@ web/
   (非 `_w` の `evaluate_alpha_inc_tbl.hpp` は `flag_tbl[256]` が衝突して core と同居できない)
 - core は `main_core2.cpp` と同じ `tt2` / `board_inc2` / `ai_player_pvs_inc_id2` / `evaluate_core2`
 - 置換表は一律 22 bit(64 MB)。同時に生かすのは片方だけ
+- **最終盤の定理**(`code/endgame_rules.hpp`): 45 手目以降、定理で勝敗が決まる局面を core の探索で打ち切る
+- **最終盤の判定表**(57 手目以降の勝敗。値は Lean で検証済み): core が使われたときに、Worker が裏で
+  `web/public/endgame/` の 2 ファイルを取得する。起動時には取得しない。alpha は使わない。
+  届くまでと、取得に失敗したときは、表なしで動く。表が入るとエンジンのメモリは 128 → 233 MB。
+  研究盤では、読み筋専用の Worker には読ませない。展開した表の置き場所は `weights/endgame/`(Git に無い)
 
 ## ローカルで動かす
 
@@ -137,6 +146,7 @@ C:\emsdk\emsdk.bat activate latest
 | `node web/tests/test_node.mjs` | WASM の API 動作確認 + プロファイル別の速度 |
 | `node web/tests/test_worker.mjs` | Worker のメッセージプロトコル(ブラウザ不要) |
 | `node web/tests/test_research.mjs` | 研究盤(ルール・棋譜ツリー・読み書き・Worker プロトコル・Worker の作り直し) |
+| `node web/tests/test_table.mjs` | 最終盤の判定表の読み込み・失敗時の動作・表あり/なしの勝敗の一致 |
 | `node web/tests/bench_fixed.mjs` | native と同一局面での速度比較 |
 | `node build/e2e/e2e.mjs` | 実ブラウザ E2E(描画・クリック着手・透視・undo・難易度) |
 | `node build/e2e/e2e_endgame.mjs` | 実ブラウザ E2E(終局・勝利ライン・結果表示) |

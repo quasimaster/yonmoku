@@ -2,6 +2,7 @@
 // 1 手の思考が数百 ms〜数十秒ブロックするため、必ずメインスレッドから分離する。
 //   設計: docs/設計書/Web公開/implementation-plan-web-ui-3d.md §5
 import YonmokuModule from './yonmoku.js';
+import { loadEndgameTable } from './endgame-table.js';
 
 let M = null;
 let api = null;
@@ -196,6 +197,18 @@ function readSchedule() {
 
 function post(msg) { self.postMessage(msg); }
 
+// 最終盤の判定表(約 31 MB)は、使う探索(core)が選ばれたときに裏で読む。届くまでは表なしで読む。
+let table = 0;   // 0 = まだ / 1 = 読み込み中か済み
+function wantTable() {
+  if (table || api.modelName(api.modelCur()) === 'alpha') return;
+  table = 1;
+  loadEndgameTable(M).then(() => post({ type: 'table', ok: true }), (err) => {
+    table = 0;   // 次にモデルが選ばれたときにやり直す
+    console.warn('判定表なしで続けます:', err);
+    post({ type: 'table', ok: false });
+  });
+}
+
 function readHand() {
   const n = api.hand(handPtr);
   const out = [];
@@ -256,6 +269,7 @@ self.onmessage = (e) => {
       const r = api.setModel(m.model);
       post({ type: 'model', ok: r === 0, code: r });
       post(state());
+      wantTable();
       break;
     }
     case 'setSchedule': {

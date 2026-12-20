@@ -37,6 +37,15 @@
 #ifndef USE_ENDGAME_CUT
 #define USE_ENDGAME_CUT 1
 #endif
+// turn>=45 で、最終盤の定理(../endgame_rules.hpp。論理は Lean で証明済み)で確定した局面を打ち切る。core の探索だけに効く(alpha は変わらない)。
+#ifndef USE_ENDGAME_RULES
+#define USE_ENDGAME_RULES 1
+#endif
+// turn>=57 の判定表(../endgame_table.hpp)。2 = 後から読む。core の探索だけに効く。
+//   JS(web/public/endgame-table.js)が表を MEMFS の /endgame に置いて yon_table_load() を呼ぶまでは、表なしと同じ挙動。
+#ifndef USE_ENDGAME_TABLE
+#define USE_ENDGAME_TABLE 2
+#endif
 
 // ★ ai_player_pvs_inc_id{,2}.hpp の YON_DEPTH_TARGET(turn, level) から呼ばれる。
 //    マクロは前処理で展開されるだけなので、テンプレート定義より前に宣言が要る。
@@ -765,6 +774,26 @@ EMSCRIPTEN_KEEPALIVE void yon_new_game(int human_is_white, int profile)
 	if (profile >= 0) schedule_from_profile(profile);
 	ensure_ai();
 	clear_tt();                      // 設定が同じでも新規対局では必ずクリア
+}
+
+// 最終盤の判定表を MEMFS の /endgame から読む(約 84 MB)。戻り値 1 = 使えるようになった / 0 = 読めない(表なしのまま続けられる)
+EMSCRIPTEN_KEEPALIVE int yon_table_load(void)
+{
+	yon_init();
+#if USE_ENDGAME_TABLE == 2
+	if (g_endgame_table.loaded()) return 1;
+	// メモリが足りないと new の失敗でモジュールごと止まるので、先に確保できるかを確かめる
+	void* volatile probe = malloc((size_t)176 << 20);
+	if (!probe) return 0;
+	free(probe);
+	string err;
+	if (!g_endgame_table.load("/endgame", &err)) { printf("%s\n", err.c_str()); return 0; }
+	clear_tt();                      // ★表なしで読んだ値を残さない
+	g_ana_live = false;
+	return 1;
+#else
+	return 0;
+#endif
 }
 
 // 探索が使う乱数のシードを固定する(再現性が要るとき用。既定では誰も呼ばない)。
