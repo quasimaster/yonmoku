@@ -20,6 +20,7 @@ const PLIES = [0, 6, 14, 24, 34, 44];
 const PROFILE = 3;
 
 api.init();
+M._yon_set_model(0);   // native 側と同じ alpha / ver7.2(既定のモデルは plane なので、ここで選ぶ)
 console.log('   plies   turn        nodes           ms      score');
 console.log('--------------------------------------------------------');
 

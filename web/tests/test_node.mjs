@@ -100,14 +100,16 @@ for (let i = 0; i < api.modelNum(); i++) {
 }
 const modelNames = [...Array(api.modelNum())].map((_, i) => `${api.modelName(i)}/${api.modelWeights(i)}`);
 const coreId = modelNames.findIndex((s) => s.startsWith('core/'));
-check(api.modelNum() === 5, `5 models advertised (${api.modelNum()})`);
-check(modelNames.join(' ') === 'alpha/ver7.2 alpha/ver8.1 alpha/ver8.2 alpha/ver8.2.5 core/ver1.0',
+const planeId = modelNames.findIndex((s) => s.startsWith('plane/'));
+check(api.modelNum() === 6, `6 models advertised (${api.modelNum()})`);
+check(modelNames.join(' ') === 'alpha/ver7.2 alpha/ver8.1 alpha/ver8.2 alpha/ver8.2.5 core/ver1.0 plane/Mercury',
       `model list = ${modelNames.join(' ')}`);
 check([...Array(api.modelNum())].every((_, i) => api.modelAvail(i) === 1), 'every weights file loaded');
-check(api.modelDefault() === 0 && api.modelWeights(0) === 'ver7.2', 'default is alpha + builtin ver7.2');
+check(modelNames[api.modelDefault()] === 'plane/Mercury' && api.modelCur() === api.modelDefault(), `default is plane Mercury and the engine starts with it (${api.modelCur()})`);
 check(api.setModel(coreId) === 0 && api.modelCur() === coreId, 'switch to core');
+check(api.setModel(planeId) === 0 && api.modelCur() === planeId, 'switch to plane');
 check(api.setModel(2) === 0 && api.modelCur() === 2, 'switch to alpha ver8.2');
-check(api.setModel(0) === 0 && api.modelCur() === 0, 'switch back to the default');
+check(api.setModel(0) === 0 && api.modelCur() === 0 && modelNames[0] === 'alpha/ver7.2', 'switch to the builtin alpha ver7.2');
 check(api.setModel(99) === -1, 'unknown model rejected');
 
 // 重みを変えると実際に着手が変わることを確かめる(同一局面で ver7.2 と ver8.2.5 を比べる)

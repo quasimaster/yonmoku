@@ -1,0 +1,18 @@
+{
+  "about": "devui でリリースしたモデルの一覧。path がリリースしたファイル(高速版は weights に同梱した元の重み)、source が元にした内部のモデル(git には入れない)。説明は weights/README.md",
+  "releases": [
+    {
+      "name": "Mercury",
+      "type": "plane",
+      "path": "weights/release/plane/Mercury.bin",
+      "sha256": "7fdafc7181163bc5c7cb12cf3685a250ed95d3cbc6c671b093b833f3dd46b294",
+      "display_name": "Mercury",
+      "source": {
+        "id": "plane-ver0_3",
+        "path": "weights/plane/ver0_3.bin",
+        "sha256": "e3963863f258f9ebeda15b70f7d0cd319119a33acd864d9090effdb5d80f2f78"
+      },
+      "released": "2026-12-25T21:12:31+09:00"
+    }
+  ]
+}

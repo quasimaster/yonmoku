@@ -14,16 +14,20 @@ Three.js の 3D UI から対局できるようにしたもの。**サーバ不�
 
   | | 重み | 探索 |
   |---|---|---|
-  | `alpha` | ver7.2(組み込み既定値・**既定**) / ver8.1 / ver8.2 / ver8.2.5 | `main_alpha_pvs_eval_inc_tbl_id_w` 相当 |
+  | `alpha` | ver7.2(重みが組み込み) / ver8.1 / ver8.2 / ver8.2.5 | `main_alpha_pvs_eval_inc_tbl_id_w` 相当 |
   | `core` | ver1.0 | `main_core2` 相当 |
+  | `plane` | Mercury(**既定**) | `core` と同じ探索。評価は鉛直 10 面の面パターン表だけ |
+
+  ブラウザに設定が保存されている人は、保存されているモデルのまま。番号は保存された設定が使うので、モデルの並びの順番は変えない。
 
   重みを足すときは `weights/alpha/` などに置き、`code/web/engine_api2.cpp` の `MODELS[]` に 1 行足して再ビルドする。
+  `plane` の重みはバイナリで、公開するファイル(`weights/release/plane/*.bin`)だけを `web/tools/build.ps1` の `--embed-file` に 1 行ずつ足す。
 - **評価値**は画面上部に大きく出る(将棋中継の評価値表示と同じ読み方。黒視点)。
 - **読み手数**: 「n 手目以降 N 手読み」を最大 8 行まで自由に指定できる。N は 2〜30 の偶数のみ
   (評価関数が偶数手読みを前提にしているため)。難易度プリセットを選ぶと表に流し込まれ、
   そこから編集すると「カスタム」に切り替わる。設定は localStorage に保存される。
 - **中止ボタンは無い**。重い設定は 1 手に数分かかりページが応答しなくなるので、
-  UI が事前に警告を出す(core はしきい値が 1 段低い)。
+  UI が事前に警告を出す(core と plane はしきい値が 1 段低い)。
 
 **研究モード**(2026-09-20 追加)
 設計: `docs/設計書/Web公開/implementation-plan-research-analysis.md`
@@ -102,9 +106,10 @@ web/
   (非 `_w` の `evaluate_alpha_inc_tbl.hpp` は `flag_tbl[256]` が衝突して core と同居できない)
 - core は `main_core2.cpp` と同じ `tt2` / `board_inc2` / `ai_player_pvs_inc_id2` / `evaluate_core2`
 - 置換表は一律 22 bit(64 MB)。同時に生かすのは片方だけ
-- **最終盤の定理**(`code/endgame_rules.hpp`): 45 手目以降、定理で勝敗が決まる局面を core の探索で打ち切る
-- **最終盤の判定表**(57 手目以降の勝敗。値は Lean で検証済み): core が使われたときに、Worker が裏で
-  `web/public/endgame/` の 2 ファイルを取得する。起動時には取得しない。alpha は使わない。
+- **最終盤の定理**(`code/endgame_rules.hpp`): 45 手目以降、定理で勝敗が決まる局面を core の探索で打ち切る(plane も同じ探索なので効く)
+- **最終盤の判定表**(57 手目以降の勝敗。値は Lean で検証済み): core か plane を使うときに、Worker が裏で
+  `web/public/endgame/` の 2 ファイルを取得する。対局の画面では、最初の手が打たれたときか、そのモデルに替えたとき。画面を開いただけでは取得しない
+  (ブラウザに保存されている設定が core のときは、開いたときに取得する)。alpha は使わない。
   届くまでと、取得に失敗したときは、表なしで動く。表が入るとエンジンのメモリは 128 → 233 MB。
   研究盤では、読み筋専用の Worker には読ませない。展開した表の置き場所は `weights/endgame/`(Git に無い)
 

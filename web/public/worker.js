@@ -197,17 +197,20 @@ function readSchedule() {
 
 function post(msg) { self.postMessage(msg); }
 
-// 最終盤の判定表(約 31 MB)は、使う探索(core)が選ばれたときに裏で読む。届くまでは表なしで読む。
-let table = 0;   // 0 = まだ / 1 = 読み込み中か済み
+// 最終盤の判定表(約 31 MB)は、使う探索(core / plane)のモデルで最初の手が打たれたときか、そのモデルに替えたときに、裏で読む。
+// 既定のモデル(plane)でも、画面を開いただけでは読まない。届くまでは表なしで読む。
+// 失敗したら、新しい対局を始めるかモデルを替えるまで、やり直さない(つながりにくいときに、毎手 約 31 MB を取りに行かないように)。
+let table = 0;   // 0 = まだ / 1 = 読み込み中か済み / 2 = 失敗した
 function wantTable() {
   if (table || api.modelName(api.modelCur()) === 'alpha') return;
   table = 1;
   loadEndgameTable(M).then(() => post({ type: 'table', ok: true }), (err) => {
-    table = 0;   // 次にモデルが選ばれたときにやり直す
+    table = 2;
     console.warn('判定表なしで続けます:', err);
     post({ type: 'table', ok: false });
   });
 }
+const retryTable = () => { if (table === 2) table = 0; };
 
 function readHand() {
   const n = api.hand(handPtr);
@@ -258,6 +261,7 @@ self.onmessage = (e) => {
       break;
     case 'newGame':
       ana = null;
+      retryTable();
       api.newGame(m.humanIsBlack ? 1 : 0, m.profile);
       post(state());
       break;
@@ -269,6 +273,7 @@ self.onmessage = (e) => {
       const r = api.setModel(m.model);
       post({ type: 'model', ok: r === 0, code: r });
       post(state());
+      retryTable();
       wantTable();
       break;
     }
@@ -279,6 +284,7 @@ self.onmessage = (e) => {
       break;
     }
     case 'play': {
+      wantTable();                // 最初の手で判定表を読み始める(2 手目からは何もしない)
       ana = null;                 // 局面が変わるので解析は打ち切る
       const r = api.play(m.x, m.y);
       post({ type: 'played', ok: r !== 2, sq: api.lastPlayedSq() });
@@ -286,6 +292,7 @@ self.onmessage = (e) => {
       break;
     }
     case 'think': {
+      wantTable();                // AI が先に打つ対局のため
       post({ type: 'thinking' });
       const sq = api.think();
       post({

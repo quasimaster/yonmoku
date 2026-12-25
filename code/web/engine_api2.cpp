@@ -68,6 +68,9 @@ inline int yon_depth_target(int turn, int level);
 #include "../ai_player_pvs_inc_id2.hpp"
 #include "../evaluate_core2.hpp"
 
+// --- plane: main_plane.cpp と同じ評価関数(探索は core と共有)---
+#include "../evaluate_plane.hpp"
+
 #include <cmath>
 
 #ifdef __EMSCRIPTEN__
@@ -76,15 +79,32 @@ inline int yon_depth_target(int turn, int level);
 #define EMSCRIPTEN_KEEPALIVE
 #endif
 
+// ★core と plane で共有する評価関数。pw == nullptr なら EvalFnCore2 そのもの(値は完全に同一)。
+//   pw != nullptr なら面だけの評価(EvalFnPlane。w / sec は使わない。重み表は葉局面の手番で選ぶ)。
+struct EvalFnCoreOrPlane
+{
+	const EvalWeightsCore2* w;
+	bool sec;
+	const PlaneWeights* pw;
+
+	int operator()(const BoardInc2 &board, unsigned long long rMe, unsigned long long rYou, unsigned long long hand) const
+	{
+		if (pw) return EvalFnPlane{pw}(board, rMe, rYou, hand);
+		return EvalFnCore2{w, sec}(board, rMe, rYou, hand);
+	}
+};
+
 using AIAlpha = AIPlayerPVSIncID<EvalFn>;
-using AICore  = AIPlayerPVSIncID2<EvalFnCore2>;
+using AICore  = AIPlayerPVSIncID2<EvalFnCoreOrPlane>;   // core と plane の両方がこの型を使う
 
 // ===== モデル =====
 // 1 モデル = (探索エンジン, 重みファイル) の組。重みは web/tools/build.ps1 が --embed-file で
 // MEMFS の /weights/... に埋め込む。新しい重みを足すときはこの表に 1行足すだけでよい。
-//   ★model 0 は組み込み既定値(ver7.2)で、公開中の Web 版と完全に同じ挙動になる。既定はこれ。
+//   ★model 0 は組み込み既定値(ver7.2)で、公開中の Web 版と完全に同じ挙動になる。
+//   ★既定は plane / Mercury(MODEL_DEFAULT)。番号はブラウザに保存された設定が使うので、並びの順番は変えない。
 static const int ENGINE_ALPHA = 0;   // ai_player_pvs_inc_id  + evaluate_alpha_inc_tbl_w  (main_alpha_..._w 相当)
 static const int ENGINE_CORE  = 1;   // ai_player_pvs_inc_id2 + evaluate_core2            (main_core2 相当)
+static const int ENGINE_PLANE = 2;   // ai_player_pvs_inc_id2 + evaluate_plane            (面パターン表だけで評価。path はバイナリ)
 
 struct ModelDef
 {
@@ -99,11 +119,12 @@ static const ModelDef MODELS[] = {
 	{ ENGINE_ALPHA, "ver8.2",   "/weights/alpha/ver8_2.txt"        },
 	{ ENGINE_ALPHA, "ver8.2.5", "/weights/alpha/ver8_2_5.txt"      },
 	{ ENGINE_CORE,  "ver1.0",   "/weights/core/ver1_0_core.txt"    },
+	{ ENGINE_PLANE, "Mercury",  "/weights/release/plane/Mercury.bin" },
 };
 static const int MODEL_NUM     = (int)(sizeof(MODELS) / sizeof(MODELS[0]));
-static const int MODEL_DEFAULT = 0;
+static const int MODEL_DEFAULT = 5;   // 既定 = plane / Mercury
 
-static const char* ENGINE_NAME[2] = { "alpha", "core" };
+static const char* ENGINE_NAME[3] = { "alpha", "core", "plane" };
 
 // ===== 難易度プロファイル(スケジュールの出発点として残す)=====
 // 値は「読み手数 N」。内部の探索深さは d = N - 1。N は必ず偶数(評価関数の偶数手読み前提)。
@@ -183,8 +204,10 @@ static const EvalWeightsCore2* model_weights(int i)
 	if (i < 0 || i >= MODEL_NUM) return nullptr;
 	if (g_w_state[i] == 0)
 	{
-		if (MODELS[i].path == nullptr)
+		if (MODELS[i].path == nullptr || MODELS[i].engine == ENGINE_PLANE)
 		{
+			// plane の path は面の重み(バイナリ)なのでここでは読まない。既存の重みは組み込み既定値を入れておく
+			// (面だけの評価では参照されない。turn >= 60 の最終盤評価は重みに依存しない)。
 			g_w[i] = EvalWeightsCore2::builtin();
 			g_w_state[i] = 1;
 		}
@@ -201,6 +224,31 @@ static const EvalWeightsCore2* model_weights(int i)
 	return g_w_state[i] == 1 ? &g_w[i] : nullptr;
 }
 
+// 面の重み(plane のモデルだけ)。読み込みは最初に必要になったときの 1 回だけ。
+static PlaneWeights  g_pw[MODEL_NUM];
+static unsigned char g_pw_state[MODEL_NUM];   // 0 = 未試行 / 1 = 読めた / 2 = 読めなかった
+
+static const PlaneWeights* plane_weights(int i)
+{
+	if (i < 0 || i >= MODEL_NUM || MODELS[i].engine != ENGINE_PLANE) return nullptr;
+	if (g_pw_state[i] == 0)
+	{
+		// WASM では MEMFS の絶対パス。native 検証ハーネス用に先頭の '/' を外した相対パスと、その 1・2 階層上も試す
+		string err;
+		bool ok = g_pw[i].load(MODELS[i].path, &err);
+		static const char* prefix[] = { "", "../", "../../" };
+		for (int k = 0; k < 3 && !ok; k++) ok = g_pw[i].load(string(prefix[k]) + (MODELS[i].path + 1), &err);
+		g_pw_state[i] = ok ? 1 : 2;
+	}
+	return g_pw_state[i] == 1 ? &g_pw[i] : nullptr;
+}
+
+// core / plane の評価関数(AICore に入れる)。plane なら面の重みを付ける。
+static inline EvalFnCoreOrPlane core_eval(int i, bool sec)
+{
+	return EvalFnCoreOrPlane{model_weights(i), sec, plane_weights(i)};
+}
+
 // alpha の評価関数に渡す重み。★model 0 は組み込み既定値そのものを使う(公開版と完全同一)
 static const EvalWeights* alpha_weights(int i)
 {
@@ -212,6 +260,11 @@ static const EvalWeights* alpha_weights(int i)
 static inline const char* model_weights_name(int i)
 {
 	if (i < 0 || i >= MODEL_NUM) return "";
+	if (MODELS[i].engine == ENGINE_PLANE)
+	{
+		const PlaneWeights* pw = plane_weights(i);
+		return (pw && !pw->name.empty()) ? pw->name.c_str() : MODELS[i].label;
+	}
 	const EvalWeightsCore2* w = model_weights(i);
 	if (w && !w->base.name.empty()) return w->base.name.c_str();
 	return MODELS[i].label;
@@ -220,6 +273,7 @@ static inline const char* model_weights_name(int i)
 static inline bool model_ok(int i)
 {
 	if (i < 0 || i >= MODEL_NUM) return false;
+	if (MODELS[i].engine == ENGINE_PLANE) return plane_weights(i) != nullptr;
 	return MODELS[i].engine == ENGINE_ALPHA ? alpha_weights(i) != nullptr
 	                                        : model_weights(i) != nullptr;
 }
@@ -316,7 +370,7 @@ static void ensure_ai()
 		}
 		else
 		{
-			g_core = new AICore(sched_head_ply(), EvalFnCore2{model_weights(g_model), false}, TT_BITS);
+			g_core = new AICore(sched_head_ply(), core_eval(g_model, false), TT_BITS);
 			g_cur = g_core;
 		}
 		g_dummy = new Game(g_cur, g_cur, false, {});   // Game ctor は set_verbose を呼ぶので非 nullptr が必須
@@ -339,7 +393,7 @@ static void ensure_ai()
 		g_core->set_game(g_dummy);
 		g_core->level = sched_head_ply();
 		g_core->set_random(0);
-		g_core->evaluate_func = EvalFnCore2{model_weights(g_model), g_human_is_white};
+		g_core->evaluate_func = core_eval(g_model, g_human_is_white);   // ★core ⇔ plane の切り替えもここで反映される
 	}
 	g_eval_sec = g_human_is_white;   // ★研究モードの set_eval_side() と食い違わせない
 }
@@ -352,7 +406,7 @@ static void set_eval_side(bool sec)
 {
 	if (sec == g_eval_sec) return;
 	if (g_alpha) g_alpha->evaluate_func = EvalFn     {alpha_weights(g_model), sec};
-	if (g_core)  g_core ->evaluate_func = EvalFnCore2{model_weights(g_model), sec};
+	if (g_core)  g_core ->evaluate_func = core_eval(g_model, sec);
 	g_eval_sec = sec;
 	clear_tt();
 }
@@ -1179,7 +1233,7 @@ EMSCRIPTEN_KEEPALIVE int yon_profile_turn(int bucket)
 // --- モデルの問い合わせ ---
 EMSCRIPTEN_KEEPALIVE int yon_model_num(void)     { return MODEL_NUM; }
 EMSCRIPTEN_KEEPALIVE int yon_model_current(void) { return g_model; }
-EMSCRIPTEN_KEEPALIVE const char* yon_model_name(int i)   // 探索エンジン名 "alpha" / "core"
+EMSCRIPTEN_KEEPALIVE const char* yon_model_name(int i)   // 探索エンジン名 "alpha" / "core" / "plane"
 {
 	if (i < 0 || i >= MODEL_NUM) return "";
 	return ENGINE_NAME[MODELS[i].engine];

@@ -58,6 +58,8 @@ $flags = @(
     #   (表示名とパスは engine_api2.cpp の MODELS[] に 1 行足すこと)
     "--embed-file", "weights/alpha@/weights/alpha",
     "--embed-file", "weights/core@/weights/core",
+    # ★面パターン表の重み (バイナリ)  公開するモデルのファイルだけを埋め込む
+    "--embed-file", "weights/release/plane/Mercury.bin@/weights/release/plane/Mercury.bin",
     "-sALLOW_MEMORY_GROWTH=1", "-sINITIAL_MEMORY=128MB", "-sMAXIMUM_MEMORY=512MB",
     "-sMODULARIZE=1", "-sEXPORT_ES6=1", "-sEXPORT_NAME=YonmokuModule",
     "-sENVIRONMENT=web,worker,node",
