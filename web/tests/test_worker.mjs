@@ -2,6 +2,16 @@
 //   node web/tests/test_worker.mjs
 // Worker 環境(self / postMessage)を最小限だけ模倣し、
 // main.js が実際に送るのと同じ順序でメッセージを流して state の整合性を見る。
+import fs from 'node:fs';
+import { fileURLToPath } from 'node:url';
+
+// 判定表の取得(fetch)に、配信サーバの代わりに答える(Node の fetch は file: を読めない)。はじめは「無い」、あとで本物を返す
+let tableFiles = 'missing';
+const fetched = [];
+globalThis.fetch = async (url) => {
+  fetched.push(String(url).split('/').pop());
+  return tableFiles === 'missing' ? new Response('', { status: 404 }) : new Response(fs.readFileSync(fileURLToPath(url)));
+};
 
 const inbox = [];
 globalThis.self = {
@@ -35,11 +45,11 @@ check(ready.profiles[3].rows.map((r) => r.join(':')).join(' ') === '1:10 21:10 2
       'profile rows are opened into a schedule');
 console.log('  profiles:', ready.profiles.map((p) => `${p.id}:${p.name}[${p.plies.join('/')}]`).join(' '));
 
-check(Array.isArray(ready.models) && ready.models.length === 5, `5 models advertised (${ready.models.length})`);
+check(Array.isArray(ready.models) && ready.models.length === 6, `6 models advertised (${ready.models.length})`);
 check(ready.models.map((m) => `${m.name}/${m.weights}`).join(' ')
-      === 'alpha/ver7.2 alpha/ver8.1 alpha/ver8.2 alpha/ver8.2.5 core/ver1.0', 'model list');
+      === 'alpha/ver7.2 alpha/ver8.1 alpha/ver8.2 alpha/ver8.2.5 core/ver1.0 plane/Mercury', 'model list');
 check(ready.models.every((m) => m.available), 'every weights file loaded');
-check(ready.defaultModel === 0, `default model = ${ready.defaultModel} (alpha / builtin ver7.2)`);
+check(ready.defaultModel === 5, `default model = ${ready.defaultModel} (plane / Mercury)`);
 console.log('  models:', ready.models.map((m) => `${m.id}:${m.name}[${m.weights}]${m.available ? '' : '(NA)'}`).join(' '));
 check(ready.limits.maxRows === 8 && ready.limits.maxPly === 30 && ready.limits.minPly === 2,
       `limits = ${JSON.stringify(ready.limits)}`);
@@ -52,6 +62,8 @@ check(s.legal === 0xffff, 'all 16 columns legal');
 check(s.landing.every((z) => z === 0), 'all landings at z=0');
 check(s.blackToMove === true && s.humanIsBlack === true, 'human(black) to move');
 check(s.evalValid === false, 'no evaluation yet');
+check(s.model === ready.defaultModel, 'the game uses the default model');
+check(fetched.length === 0, 'the endgame table is not fetched before the first move');
 
 console.log('\n=== human plays, AI replies ===');
 send({ type: 'play', x: 0, y: 0 });
@@ -60,6 +72,8 @@ s = await waitFor('state');
 check(s.black.length === 1 && s.black[0] === 0, 'black stone at sq 0');
 check(s.landing[0] === 1, 'next stone in that column lands at z=1');
 check(s.blackToMove === false, 'white(AI) to move');
+check(fetched.length === 2, `the first move starts fetching the endgame table (${fetched.join(', ')})`);
+check((await waitFor('table')).ok === false, 'a missing table is reported, not fatal');
 
 send({ type: 'think' });
 await waitFor('thinking');
@@ -72,6 +86,7 @@ check(typeof s.scoreBlack === 'number', `scoreBlack = ${s.scoreBlack}`);
 check(s.winRateBlack >= 0 && s.winRateBlack <= 100, `winRateBlack = ${s.winRateBlack.toFixed(1)}%`);
 check(s.lastSq === moved.sq, 'lastSq matches the AI move');
 check(s.hand.length === 2, 'hand has 2 moves');
+check(fetched.length === 2, 'a failed fetch is not retried on every move');
 
 console.log('\n=== undo ===');
 send({ type: 'undo' });
@@ -98,7 +113,28 @@ check(s.model === 3, 'switched to alpha ver8.2.5');
 send({ type: 'setModel', model: 0 });
 await waitFor('model');
 s = await waitFor('state');
-check(s.model === 0, 'switched back to the default');
+check(s.model === 0, 'switched to alpha ver7.2');
+
+console.log('\n=== endgame table ===');
+{
+  tableFiles = 'ok';
+  await new Promise((resolve) => setTimeout(resolve, 100));   // core に替えたときの(失敗する)読み込みが終わるのを待つ
+  inbox.length = 0; fetched.length = 0;
+  const move = async (x, y) => {
+    send({ type: 'play', x, y }); await waitFor('state');
+    send({ type: 'think' }); await waitFor('moved'); return waitFor('state');
+  };
+  send({ type: 'newGame', humanIsBlack: true, profile: 0 }); await waitFor('state');
+  await move(0, 0);
+  check(fetched.length === 0, 'alpha never fetches the table');
+  send({ type: 'setModel', model: ready.defaultModel }); await waitFor('state');
+  check(fetched.length === 2 && (await waitFor('table')).ok === true, 'switching to plane loads the table');
+  send({ type: 'newGame', humanIsBlack: true, profile: 0 }); await waitFor('state');
+  s = await move(0, 0);
+  check(fetched.length === 2 && s.moveCount === 2, 'the table is loaded only once');
+  send({ type: 'setModel', model: 0 }); await waitFor('state');
+  inbox.length = 0;
+}
 
 console.log('\n=== custom schedule ===');
 send({ type: 'setSchedule', rows: [[1, 4], [12, 6], [24, 8]] });
