@@ -26,7 +26,7 @@ bool likely_win(const GameT& game, int turn)
 //   引き分け  : 引き分けにできる手から無作為に 1 つ(同じ)
 //   負け      : 浅い読みの評価がいちばん良い手(同点なら無作為)
 // 勝ち・引き分け・負けと「その手で勝てる(引き分けにできる)」ことは、必ず読み切りの探索器が決める。浅い読みは、手の選び方にだけ使う。
-// limit = 勝ち・引き分け・負けを決めるまでに読んでよい局面の数。いままでの読みも読み切りになる手番では、代わりに LIMIT_FULL を使う(超えると、もっと時間のかかる読みに戻るため)。
+// limit = 勝ち・引き分け・負けを決めるまでに読んでよい局面の数。いままでの読みも読み切りになる手番では、代わりに limit_full(ふつうは LIMIT_FULL)を使う(超えると、もっと時間のかかる読みに戻るため)。
 // hand = 打ってよい手(相手の決勝点があれば、防ぐ手だけ)。すぐ勝てる手が無いときに呼ぶ。
 static const int SHALLOW = 7;   // 浅い読みの深さ(根の 1 手 + 7)
 template<class AI, class BoardI>
@@ -37,7 +37,7 @@ bool choose(AI& ai, const Board& board, const BoardI& bi, unsigned long long han
 	if (full && turn + 1 + SHALLOW >= 57) return false;                                    // 残りが少なければ(49 手目〜)、いままでの読みがすぐに終わるので任せる
 
 	// (1) 勝ち・引き分け・負け
-	result = wdl(board, likely_win(*ai.game, turn), full ? LIMIT_FULL : limit);
+	result = wdl(board, likely_win(*ai.game, turn), full ? limit_full : limit);
 	if (result == UNKNOWN) return false;
 
 	// (2) 浅い読み。move() の根の読みと同じ形で、深さ 3・5・7。mx = 値、mv = いちばん良い手の集まり

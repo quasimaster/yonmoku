@@ -32,6 +32,9 @@ static const char* const CONFIG = SOLVER_WHY ? "e10=0,vl=0,ab=0,p2=0,rt=0,why=1"
 // 1 手番で読んでよい局面の数。いままでの読みも読み切りになる手番(標準の段階表なら 35 手目〜)と、強さの計測の勝敗の判定で使う。
 // 答えが分かっている 140 万局面(35 手目〜)で、いちばん重いものが 2,600 万。だから、これを超えることはまず無い
 static const unsigned long long LIMIT_FULL = 100000000ull;
+// 打つ手を決めるとき(solver_move.hpp)に、LIMIT_FULL の代わりに使う値。35 手目より前から全読みにすると 1 億では足りない局面があり、足りないと 1 手に何時間もかかる読みに戻る。
+// 自己対戦(devui/cpp/selfplay.cpp)と Web 版(web/engine_api2.cpp)が、対局の前に大きくする。表の大きさは決まっているので、大きくしてもメモリは増えない
+inline unsigned long long limit_full = LIMIT_FULL;
 
 inline thread_local unsigned long long budget = LIMIT_FULL;   // いまの手番の上限
 inline thread_local unsigned long long used = 0;              // いまの手番で読んだ局面の数
@@ -40,7 +43,7 @@ inline thread_local unsigned long long n_unknown = 0;         // 上限を超え
 // 記録の見出しに書く文字
 inline std::string describe()
 {
-	return std::string(NAME) + " sha256=" + SOURCE_SHA256 + " " + CONFIG + ",ttb=" + std::to_string(TTB) + " limit_full=" + std::to_string(LIMIT_FULL);
+	return std::string(NAME) + " sha256=" + SOURCE_SHA256 + " " + CONFIG + ",ttb=" + std::to_string(TTB) + " limit_full=" + std::to_string(limit_full);
 }
 
 inline bool init(const std::string& dir, std::string* err)
