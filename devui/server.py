@@ -20,7 +20,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlparse
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from devui_lib import jobs, meta, paths, scan, settings, sysinfo  # noqa: E402
+from devui_lib import jobs, meta, paths, power, scan, settings, sysinfo  # noqa: E402
 
 HOST = "127.0.0.1"
 DEFAULT_PORT = 8765
@@ -68,7 +68,7 @@ def route(method, path, query, body):
     p = parts[1:]
     if method == "GET":
         if p == ["env"]:
-            return {**sysinfo.env(), "code_stale": code_stale()}
+            return {**sysinfo.env(), "code_stale": code_stale(), "cpu_limit": power.cpu_limit()}
         if p == ["settings"]:
             return settings.info()
         if p == ["datasets"]:
@@ -113,6 +113,8 @@ def route(method, path, query, body):
                 return jobs.discard_job(p[1])
     if method == "PUT" and p == ["settings"]:
         return jobs.set_teacher_dir(body.get("teacher_dir"))
+    if method == "PUT" and p == ["cpu-limit"]:
+        return power.set_cpu_limit(body.get("percent"))
     if method == "PUT" and len(p) == 3 and p[0] == "meta":
         if p[1] == "datasets":
             name = "" if p[2] == "_noname" else p[2]
@@ -128,6 +130,12 @@ class Handler(BaseHTTPRequestHandler):
     def log_message(self, fmt, *args):   # アクセスログは出さない(2 秒ごとの問い合わせで埋まるため)
         pass
 
+    def handle(self):
+        try:
+            super().handle()
+        except ConnectionError:   # 要求を読み終わる前に、ブラウザが接続を切った
+            pass
+
     def _host_ok(self):
         # 別のサイトから名前解決を使って届く要求を拒否する(localhost / 127.0.0.1 だけ受け付ける)
         host = (self.headers.get("Host") or "").lower()
@@ -137,12 +145,15 @@ class Handler(BaseHTTPRequestHandler):
     def _send(self, status, data, ctype="application/json; charset=utf-8"):
         if not isinstance(data, (bytes, bytearray)):
             data = json.dumps(data, ensure_ascii=False).encode("utf-8")
-        self.send_response(status)
-        self.send_header("Content-Type", ctype)
-        self.send_header("Content-Length", str(len(data)))
-        self.send_header("Cache-Control", "no-store")
-        self.end_headers()
-        self.wfile.write(data)
+        try:
+            self.send_response(status)
+            self.send_header("Content-Type", ctype)
+            self.send_header("Content-Length", str(len(data)))
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            self.wfile.write(data)
+        except ConnectionError:   # 再読み込みなどで、ブラウザが応答を待たずに接続を切った。送る相手がいないだけなので何もしない
+            self.close_connection = True
 
     def _handle(self, method):
         if not self._host_ok():
@@ -164,7 +175,7 @@ class Handler(BaseHTTPRequestHandler):
         try:
             res = route(method, u.path, parse_qs(u.query), body)
             self._send(HTTPStatus.OK, res)
-        except (ApiError, jobs.JobError, settings.SettingsError) as e:
+        except (ApiError, jobs.JobError, settings.SettingsError, power.PowerError) as e:
             self._send(getattr(e, "status", 400), {"error": str(e)})
         except Exception as e:   # 予期しない失敗は理由を画面に出す
             traceback.print_exc()

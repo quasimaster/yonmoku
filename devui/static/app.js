@@ -140,8 +140,34 @@ async function refreshEnv() {
     ENV = await api("GET", "env");
     $("#stale").textContent = STALE_MSG; $("#stale").hidden = !isStale(ENV);
     $("#envbar").textContent = `実行中の処理 ${ENV.running_jobs} 件・使用中 ${ENV.running_threads}/${ENV.logical_cores} スレッド・搭載メモリ ${fmtBytes(ENV.mem_total)}`;
+    drawCpuLimit(ENV.cpu_limit);
   } catch (e) { $("#envbar").textContent = "サーバーに接続できません"; }
 }
+// CPU の速度上限(Windows の電源設定)。選ぶとすぐに反映する。実行中の処理は止まらない
+const CPU_LIMITS = [100, 80, 70, 60, 50, 40, 30];
+const cpuLimitName = p => p === 100 ? "制限なし" : p + " %";
+let cpuLimitBusy = false;
+function drawCpuLimit(c) {
+  const box = $("#cpulimit"), sel = $("select", box);
+  box.hidden = !c?.supported;   // Windows 以外と、この機能より前のサーバーでは出さない
+  if (box.hidden || cpuLimitBusy || document.activeElement === sel) return;   // 選んでいる途中の欄は書き換えない
+  const now = c.percent == null ? "" : String(c.percent);   // 空 = コアの種類によって違う(Windows の設定で別々に変えたとき)
+  const list = c.percent == null || CPU_LIMITS.includes(c.percent) ? CPU_LIMITS : [...CPU_LIMITS, c.percent].sort((a, b) => b - a);
+  sel.innerHTML = (now ? "" : '<option value="" disabled>コアごとに違う</option>') + list.map(p => `<option value="${p}">${cpuLimitName(p)}</option>`).join("");
+  sel.value = now;
+  box.classList.toggle("on", c.percent !== 100);
+}
+$("#cpulimit select").onchange = async ev => {
+  const sel = ev.target, percent = +sel.value;
+  let c = ENV.cpu_limit;
+  cpuLimitBusy = true; sel.disabled = true;
+  try {
+    c = await api("PUT", "cpu-limit", {percent});
+    ok(percent === 100 ? "CPU の速度上限をなくしました" : `CPU の速度上限を ${percent} % にしました。「制限なし」に戻すまで続きます`);
+  } catch (e) { toast(e.message); }
+  cpuLimitBusy = false; sel.disabled = false; sel.blur();
+  ENV.cpu_limit = c; drawCpuLimit(c);
+};
 const PAGES = {data: pageData, models: pageModels, train: pageTrain, selfplay: pageSelfplay, jobs: pageJobs};
 let pageTimer = null, NAV = 0;
 // ページを切り替えるたびに世代を進める。古いページの非同期処理は live() が false になったら何もしない
@@ -1064,13 +1090,35 @@ function renderSelfplayHead(H, j, refresh) {
     } catch (e) { toast(e.message); }
   }).then(() => { q(".sp-apply").disabled = !cur; });
 }
+// 秒数を読みやすく(1 局の時間用。短い局は小数まで出す)
+const fmtGameSec = s => s == null ? "—" : s < 10 ? `${s.toFixed(1)} 秒` : s < 60 ? `${Math.floor(s)} 秒` : s < 3600 ? `${Math.floor(s / 60)} 分${s % 60 >= 1 ? ` ${Math.floor(s % 60)} 秒` : ""}` : `${Math.floor(s / 3600)} 時間 ${Math.floor(s / 60) % 60} 分`;
+const WORKER_JA = {ok: "順調", long: "長い", stuck: "詰まりの疑い", idle: "休み"};
+// スレッドごとの様子。詰まった対局は終わらず、直前の対局の時間には出ないので、今の対局の経過時間で判定する(判定は devui_lib/jobs.py の _workers)
+function spWorkers(j) {
+  if (j.state !== "running") return "";
+  const w = j.progress.workers;
+  if (!w) return '<h3>詰まりの確認</h3><p class="muted">この自己対戦は、この表示ができる前のプログラムで動いています(始めた直後も、数秒間はこの表示になります)。「即停止」してから「再開」すると表示されます。終わった対局は残ります</p>';
+  const T = w.threads, busyT = T.filter(t => t.elapsed != null), n = l => T.filter(t => t.level === l).length;
+  const top = busyT.length ? Math.max(...busyT.map(t => t.elapsed)) : null;
+  const [head, note] = {
+    ok: ["順調です", `${busyT.length} スレッドが対局中。今の対局でいちばん長いものは ${fmtGameSec(top)}`],
+    long: [`長い対局があります(${n("long")} スレッド)`, `重い局面を読んでいるだけのことも多いので、しばらく待ってください。${fmtGameSec(w.stuck_sec)} を超えると「詰まりの疑い」になります`],
+    stuck: [`詰まっている疑いがあります(${T.length} スレッドのうち ${n("stuck")})`, "そのスレッドは、対局が終わるまでほかの対局を打てません。「即停止」してから「再開」すると、その対局を最初から打ち直します。終わった対局は残ります"],
+    idle: ["対局中のスレッドはありません", "スレッド数の設定が 0 の時間帯か、始まる前か、終わるところです"],
+    unknown: ["様子が分かりません", `${fmtGameSec(w.age)}前から更新されていません。PC がスリープしていたか、プログラムが止まっている可能性があります`],
+  }[w.level];
+  return `<h3>詰まりの確認</h3><div class="health ${w.level}" role="status"><b>${head}</b><br><span>${note}</span></div>
+    <table class="mini workers"><thead><tr><th>スレッド</th><th class="num">今の対局の経過</th><th class="num">直前の対局</th><th>状態</th></tr></thead><tbody>${T.map(t =>
+      `<tr class="${t.level}"><td>${t.n}</td><td class="num"${t.game != null ? ` title="試合番号 ${t.game}"` : ""}>${fmtGameSec(t.elapsed)}</td><td class="num"${t.last_game != null ? ` title="試合番号 ${t.last_game}"` : ""}>${t.last_sec == null ? "—" : `${fmtGameSec(t.last_sec)}で終了`}</td><td>${WORKER_JA[t.level]}</td></tr>`).join("")}</tbody></table>
+    <p class="muted small">今の対局が ${fmtGameSec(w.long_sec)} を超えると「長い」、${fmtGameSec(w.stuck_sec)} を超えると「詰まりの疑い」です(最近の対局の長さから決めています)</p>`;
+}
 function spLive(j) {
   const p = j.progress;
   return `<div class="bar"><div style="width:${(100 * (p.fraction || 0)).toFixed(2)}%"></div></div>
     <p class="big">完了 ${fmtInt(p.done)} / ${fmtInt(p.total)} 局(${pct(p.fraction)})</p>
     <p>先手勝ち ${fmtInt(p.white)} / 後手勝ち ${fmtInt(p.black)} / 引き分け ${fmtInt(p.draw)}</p>
     <p>経過 ${fmtDur(p.elapsed)}${j.state === "running" ? `・残り ${fmtEta(p)}` : ""} <span class="muted">${p.avg_game_sec ? `(これまでの全局の平均 ${p.avg_game_sec.toFixed(2)} 秒と、時間帯ごとのスレッド数からの目安${p.eta_lo != null ? "。かっこ内はおよそ 95 % で収まる幅" : ""})` : ""}</span></p>
-    ${j.state === "running" ? `<p>スレッド数: 今 <b>${p.active ?? "—"}</b> / 設定 <b>${p.target ?? "—"}</b> <span class="muted">(減らしたときは、対局が終わったスレッドから止まります)</span></p>` : ""}`;
+    ${j.state === "running" ? `<p>スレッド数: 今 <b>${p.active ?? "—"}</b> / 設定 <b>${p.target ?? "—"}</b> <span class="muted">(減らしたときは、対局が終わったスレッドから止まります)</span></p>` : ""}${spWorkers(j)}`;
 }
 
 // ---------------------------------------------------------------- 5. 実行中の処理
@@ -1111,7 +1159,7 @@ async function pageJobs() {
       if (!live()) return;
       const html = `<thead><tr><th>内容</th><th>種類</th><th>状態</th><th class="num">進捗</th><th class="num">スレッド</th><th>開始</th></tr></thead><tbody>` +
         (list.length ? "" : '<tr><td colspan="6" class="muted">まだ処理はありません。「モデル開発」「教師データ作成」「モデル一覧」から始めます。</td></tr>') +
-        list.map(j => `<tr data-key="${esc(j.id)}" class="${j.id === selId ? "sel" : ""}${j.discarded ? " gone" : ""}"><td title="${esc(j.id)}">${esc(jobWhat(j))}</td><td>${esc(j.kind_label)}</td><td>${stateTag(j)}</td>
+        list.map(j => `<tr data-key="${esc(j.id)}" class="${j.id === selId ? "sel" : ""}${j.discarded ? " gone" : ""}"><td title="${esc(j.id)}">${esc(jobWhat(j))}</td><td>${esc(j.kind_label)}</td><td>${stateTag(j)}${j.progress.workers?.level === "stuck" ? ' <span class="tag st-error" title="「教師データ作成」の画面で、スレッドごとの様子を見られます">詰まりの疑い</span>' : ""}</td>
           <td class="num">${pct(j.progress.fraction)}</td><td class="num">${j.state === "running" && j.kind === "selfplay" ? `今 ${j.progress.active ?? "?"} / 設定 ${j.progress.target ?? "?"}` : j.state === "running" ? j.threads : '<span class="muted">—</span>'}</td><td>${esc(fmtTime(j.created))}</td></tr>`).join("") + "</tbody>";
       // 内容が変わったときだけ描き直す(行のフォーカスを保つ)
       if (html !== lastTable) {

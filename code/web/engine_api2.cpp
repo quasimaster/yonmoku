@@ -920,6 +920,11 @@ EMSCRIPTEN_KEEPALIVE void yon_init(void)
 	init_lines();
 	init_sq_lines();
 	init_eval_tbl2();               // ★flag_tbl + flag_tbl_sw。init_flag_tbl() を内包するので alpha 側もこれで足りる
+#if USE_SOLVER
+	// 全読みにする手番で、読み切りの探索器が読んでよい局面の数。既定の 1 億では、読み手数の表で 29 手目などから全読みにしたときに足りない局面があり、
+	// 足りないと、1 手に何時間もかかる(中止もできない)いままでの全読みに進んでしまう
+	solver::limit_full = 2000000000ull;
+#endif
 	schedule_from_profile(PROFILE_DEFAULT);
 	ensure_ai();
 	g_inited = true;
