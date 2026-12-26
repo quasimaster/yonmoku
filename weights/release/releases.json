@@ -13,6 +13,23 @@
         "sha256": "e3963863f258f9ebeda15b70f7d0cd319119a33acd864d9090effdb5d80f2f78"
       },
       "released": "2026-12-25T21:12:31+09:00"
+    },
+    {
+      "name": "Mercury2",
+      "type": "plane",
+      "path": "weights/release/plane/Mercury2.bin",
+      "sha256": "35afdd038af708570cb534d13e9b9f33eb013816ef87f752b30e3808ef169a58",
+      "display_name": "Mercury2",
+      "source": {
+        "id": "plane-elmo_ver1",
+        "path": "weights/plane/elmo_ver1.bin",
+        "sha256": "9a6d087cb1535d14468048e74295d955702711febfb47c81c8f2ad19147052e7"
+      },
+      "released": "2026-12-26T12:19:44+09:00",
+      "previous_names": [
+        "Venus"
+      ],
+      "renamed": "2026-12-26T12:24:57+09:00"
     }
   ]
 }
