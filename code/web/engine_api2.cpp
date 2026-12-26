@@ -101,7 +101,7 @@ using AICore  = AIPlayerPVSIncID2<EvalFnCoreOrPlane>;   // core と plane の両
 // 1 モデル = (探索エンジン, 重みファイル) の組。重みは web/tools/build.ps1 が --embed-file で
 // MEMFS の /weights/... に埋め込む。新しい重みを足すときはこの表に 1行足すだけでよい。
 //   ★model 0 は組み込み既定値(ver7.2)で、公開中の Web 版と完全に同じ挙動になる。
-//   ★既定は plane / Mercury(MODEL_DEFAULT)。番号はブラウザに保存された設定が使うので、並びの順番は変えない。
+//   ★番号はブラウザに保存された設定が使うので、並びの順番は変えない。画面に出す順番と既定は MODEL_BY_STRENGTH で決める。
 static const int ENGINE_ALPHA = 0;   // ai_player_pvs_inc_id  + evaluate_alpha_inc_tbl_w  (main_alpha_..._w 相当)
 static const int ENGINE_CORE  = 1;   // ai_player_pvs_inc_id2 + evaluate_core2            (main_core2 相当)
 static const int ENGINE_PLANE = 2;   // ai_player_pvs_inc_id2 + evaluate_plane            (面パターン表だけで評価。path はバイナリ)
@@ -123,7 +123,22 @@ static const ModelDef MODELS[] = {
 	{ ENGINE_PLANE, "Mercury2", "/weights/release/plane/Mercury2.bin" },
 };
 static const int MODEL_NUM     = (int)(sizeof(MODELS) / sizeof(MODELS[0]));
-static const int MODEL_DEFAULT = 5;   // 既定 = plane / Mercury
+
+// 強い順に並べたモデルの番号。画面の一覧はこの順に並び、既定は先頭(いちばん強いモデル)。
+//   モデルを足したら、レーティングの計測(Rating/)の順に従って、ここにも入れること。
+//   根拠(2026-12-26、8 手読み + 35 手目の全読み、TrueSkill の μ):
+//     Mercury2 29.39 / Mercury 28.03 / core ver1.0 27.25 / ver8.2.5 26.87 / ver7.2 26.66
+//   ver8.2 と ver8.1 は計測していないので、ver8.2.5 と ver7.2 の間に、版の新しい順に置いた。
+static constexpr int MODEL_BY_STRENGTH[] = { 6, 5, 4, 3, 2, 1, 0 };
+static constexpr bool model_order_ok()   // すべてのモデルがちょうど 1 回ずつ入っているか
+{
+	if (sizeof(MODEL_BY_STRENGTH) / sizeof(int) != sizeof(MODELS) / sizeof(MODELS[0])) return false;
+	unsigned seen = 0;
+	for (int i : MODEL_BY_STRENGTH) seen |= 1u << i;
+	return seen == (1u << (sizeof(MODELS) / sizeof(MODELS[0]))) - 1;
+}
+static_assert(model_order_ok(), "MODEL_BY_STRENGTH must list every model exactly once");
+static const int MODEL_DEFAULT = MODEL_BY_STRENGTH[0];
 
 static const char* ENGINE_NAME[3] = { "alpha", "core", "plane" };
 
@@ -1242,6 +1257,8 @@ EMSCRIPTEN_KEEPALIVE const char* yon_model_name(int i)   // 探索エンジン�
 EMSCRIPTEN_KEEPALIVE const char* yon_model_weights(int i) { return model_weights_name(i); }
 EMSCRIPTEN_KEEPALIVE int yon_model_available(int i) { return model_ok(i) ? 1 : 0; }
 EMSCRIPTEN_KEEPALIVE int yon_model_default(void) { return MODEL_DEFAULT; }
+// 強いほうから k 番目(0 始まり)のモデルの番号。画面の一覧の順番に使う
+EMSCRIPTEN_KEEPALIVE int yon_model_by_strength(int k) { return (k >= 0 && k < MODEL_NUM) ? MODEL_BY_STRENGTH[k] : -1; }
 
 // --- スケジュールの問い合わせ ---
 EMSCRIPTEN_KEEPALIVE int yon_schedule_len(void)      { return g_sched_len; }

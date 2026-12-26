@@ -16,11 +16,12 @@ Three.js の 3D UI から対局できるようにしたもの。**サーバ不�
   |---|---|---|
   | `alpha` | ver7.2(重みが組み込み) / ver8.1 / ver8.2 / ver8.2.5 | `main_alpha_pvs_eval_inc_tbl_id_w` 相当 |
   | `core` | ver1.0 | `main_core2` 相当 |
-  | `plane` | Mercury(**既定**) / Mercury2 | `core` と同じ探索。評価は鉛直 10 面の面パターン表だけ |
+  | `plane` | Mercury / Mercury2(**既定**) | `core` と同じ探索。評価は鉛直 10 面の面パターン表だけ |
 
+  一覧は強い順に並び、既定はその先頭(いちばん強いモデル)。順番は `code/web/engine_api2.cpp` の `MODEL_BY_STRENGTH` で決める(根拠のレーティングもそこに書く。alpha の ver8.1 / ver8.2 は計測していない)。
   ブラウザに設定が保存されている人は、保存されているモデルのまま。番号は保存された設定が使うので、モデルの並びの順番は変えない。
 
-  重みを足すときは `weights/alpha/` などに置き、`code/web/engine_api2.cpp` の `MODELS[]` に 1 行足して再ビルドする。
+  重みを足すときは `weights/alpha/` などに置き、`code/web/engine_api2.cpp` の `MODELS[]` の末尾に 1 行足し、`MODEL_BY_STRENGTH` の強さの順の位置に番号を入れて再ビルドする。
   `plane` の重みはバイナリで、公開するファイル(`weights/release/plane/*.bin`)だけを `web/tools/build.ps1` の `--embed-file` に 1 行ずつ足す。
 - **評価値**は画面上部に大きく出る(将棋中継の評価値表示と同じ読み方。黒視点)。
 - **読み手数**: 「n 手目以降 N 手読み」を最大 8 行まで自由に指定できる。N は 2〜30 の偶数のみ
