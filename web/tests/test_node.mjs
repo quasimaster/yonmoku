@@ -101,8 +101,8 @@ for (let i = 0; i < api.modelNum(); i++) {
 const modelNames = [...Array(api.modelNum())].map((_, i) => `${api.modelName(i)}/${api.modelWeights(i)}`);
 const coreId = modelNames.findIndex((s) => s.startsWith('core/'));
 const planeId = modelNames.findIndex((s) => s.startsWith('plane/'));
-check(api.modelNum() === 6, `6 models advertised (${api.modelNum()})`);
-check(modelNames.join(' ') === 'alpha/ver7.2 alpha/ver8.1 alpha/ver8.2 alpha/ver8.2.5 core/ver1.0 plane/Mercury',
+check(api.modelNum() === 7, `7 models advertised (${api.modelNum()})`);
+check(modelNames.join(' ') === 'alpha/ver7.2 alpha/ver8.1 alpha/ver8.2 alpha/ver8.2.5 core/ver1.0 plane/Mercury plane/Mercury2',
       `model list = ${modelNames.join(' ')}`);
 check([...Array(api.modelNum())].every((_, i) => api.modelAvail(i) === 1), 'every weights file loaded');
 check(modelNames[api.modelDefault()] === 'plane/Mercury' && api.modelCur() === api.modelDefault(), `default is plane Mercury and the engine starts with it (${api.modelCur()})`);

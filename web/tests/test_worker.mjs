@@ -45,9 +45,9 @@ check(ready.profiles[3].rows.map((r) => r.join(':')).join(' ') === '1:10 21:10 2
       'profile rows are opened into a schedule');
 console.log('  profiles:', ready.profiles.map((p) => `${p.id}:${p.name}[${p.plies.join('/')}]`).join(' '));
 
-check(Array.isArray(ready.models) && ready.models.length === 6, `6 models advertised (${ready.models.length})`);
+check(Array.isArray(ready.models) && ready.models.length === 7, `7 models advertised (${ready.models.length})`);
 check(ready.models.map((m) => `${m.name}/${m.weights}`).join(' ')
-      === 'alpha/ver7.2 alpha/ver8.1 alpha/ver8.2 alpha/ver8.2.5 core/ver1.0 plane/Mercury', 'model list');
+      === 'alpha/ver7.2 alpha/ver8.1 alpha/ver8.2 alpha/ver8.2.5 core/ver1.0 plane/Mercury plane/Mercury2', 'model list');
 check(ready.models.every((m) => m.available), 'every weights file loaded');
 check(ready.defaultModel === 5, `default model = ${ready.defaultModel} (plane / Mercury)`);
 console.log('  models:', ready.models.map((m) => `${m.id}:${m.name}[${m.weights}]${m.available ? '' : '(NA)'}`).join(' '));

@@ -120,6 +120,7 @@ static const ModelDef MODELS[] = {
 	{ ENGINE_ALPHA, "ver8.2.5", "/weights/alpha/ver8_2_5.txt"      },
 	{ ENGINE_CORE,  "ver1.0",   "/weights/core/ver1_0_core.txt"    },
 	{ ENGINE_PLANE, "Mercury",  "/weights/release/plane/Mercury.bin" },
+	{ ENGINE_PLANE, "Mercury2", "/weights/release/plane/Mercury2.bin" },
 };
 static const int MODEL_NUM     = (int)(sizeof(MODELS) / sizeof(MODELS[0]));
 static const int MODEL_DEFAULT = 5;   // 既定 = plane / Mercury
