@@ -33,7 +33,7 @@ static const char* const CONFIG = SOLVER_WHY ? "e10=0,vl=0,ab=0,p2=0,rt=0,why=1"
 // 答えが分かっている 140 万局面(35 手目〜)で、いちばん重いものが 2,600 万。だから、これを超えることはまず無い
 static const unsigned long long LIMIT_FULL = 100000000ull;
 // 打つ手を決めるとき(solver_move.hpp)に、LIMIT_FULL の代わりに使う値。35 手目より前から全読みにすると 1 億では足りない局面があり、足りないと 1 手に何時間もかかる読みに戻る。
-// 自己対戦(devui/cpp/selfplay.cpp)と Web 版(web/engine_api2.cpp)が、対局の前に大きくする。表の大きさは決まっているので、大きくしてもメモリは増えない
+// Web 版(web/engine_api2.cpp)が、起動時に大きくする。表の大きさは決まっているので、大きくしてもメモリは増えない
 inline unsigned long long limit_full = LIMIT_FULL;
 
 inline thread_local unsigned long long budget = LIMIT_FULL;   // いまの手番の上限
