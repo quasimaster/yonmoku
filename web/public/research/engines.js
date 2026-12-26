@@ -7,7 +7,7 @@
 // 棋譜の解析結果や設定にもこのキーが保存される。
 //
 // ---- 将来モデルを足すとき ----
-// 1. 既存の WASM に重みを足すだけなら、code/web/engine_api2.cpp の MODELS[] に 1 行足して
+// 1. 既存の WASM に重みを足すだけなら、code/web/engine_api2.cpp の MODELS[] に 1 行足し、MODEL_BY_STRENGTH に強さの順で入れて
 //    web/build.ps1 で再ビルドすればよい。ここは触らなくても自動でモデル一覧に出る。
 // 2. まったく別の AI(別の WASM、ONNX の NN、サーバ上のエンジンなど)を使うときは、
 //    下の Backend インターフェースを満たすクラスを書いて BACKENDS に 1 行足す。

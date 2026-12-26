@@ -226,23 +226,16 @@ function handle(m) {
 }
 
 // ===== モデルセレクト =====
-// 1 モデル = (探索エンジン, 重みバージョン)。エンジンごとに optgroup へまとめる。
+// 1 モデル = (探索エンジン, 重みバージョン)。models は強い順なので、そのまま並べる(エンジンごとにまとめると順番が崩れる)。
 function buildModelSelect(def) {
   const sel = $('model');
   sel.innerHTML = '';
-  const groups = new Map();
   for (const m of models) {
-    if (!groups.has(m.name)) {
-      const g = document.createElement('optgroup');
-      g.label = m.name;
-      groups.set(m.name, g);
-      sel.appendChild(g);
-    }
     const o = document.createElement('option');
     o.value = String(m.id);
     o.textContent = `${m.name} — ${m.weights || '未読込'}`;
     o.disabled = !m.available;
-    groups.get(m.name).appendChild(o);
+    sel.appendChild(o);
   }
   sel.value = String(def);
 }

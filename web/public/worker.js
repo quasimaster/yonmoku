@@ -60,6 +60,7 @@ async function boot() {
     modelWeights: c('yon_model_weights', 'string', ['number']),
     modelAvail:   c('yon_model_available', 'number', ['number']),
     modelDef:     c('yon_model_default', 'number', []),
+    modelByStrength: c('yon_model_by_strength', 'number', ['number']),
     setSchedule:  c('yon_set_schedule', 'number', ['number', 'number', 'number']),
     schedLen:     c('yon_schedule_len', 'number', []),
     schedTurn:    c('yon_schedule_turn', 'number', ['number']),
@@ -103,7 +104,8 @@ async function boot() {
     });
   }
   const models = [];
-  for (let i = 0; i < api.modelNum(); i++) {
+  for (let k = 0; k < api.modelNum(); k++) {
+    const i = api.modelByStrength(k);   // 一覧は強い順(番号の順ではない)
     models.push({
       id: i,
       name: api.modelName(i),        // 探索エンジン名 "alpha" / "core"

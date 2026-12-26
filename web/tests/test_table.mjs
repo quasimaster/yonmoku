@@ -45,10 +45,10 @@ console.log(`  読み込み ${(performance.now() - t0).toFixed(0)} ms(通信を�
 check(on.M._yon_table_load() === 1, 'table loaded');
 check(!on.M.FS.analyzePath('/endgame/atlas_e7.bin').exists, '元のファイルは MEMFS から消えている');
 
-console.log('=== 表あり・なしの勝敗(core / plane Mercury、44 手目以降)===');
+console.log('=== 表あり・なしの勝敗(core / plane Mercury・Mercury2、44 手目以降)===');
 const GAMES = ['0c22e36aa9a1299b813f79c5d5dfaff55118dd8332cc664777eee'];
 const list = fs.existsSync(process.argv[2] || '') ? fs.readFileSync(process.argv[2], 'utf8').trim().split('\n').map((l) => l.split(' ')[0]) : GAMES;
-for (const model of [4, 5]) {
+for (const model of [4, 5, 6]) {
   let n = 0, bad = 0, tOn = 0, tOff = 0, anaBad = 0;
   for (const g of list) {
     for (const a of [off, on]) { a.model(model); a.newGame(1, 3); a.seed(1); }
