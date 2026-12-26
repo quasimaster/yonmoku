@@ -53,6 +53,8 @@ $flags = @(
     #   付けると emcc が __SSE2__ を定義し <emmintrin.h> が wasm SIMD に写る
     #   使えない環境では代わりに -DUSE_EVALSEL=0 (評価値は同一で速度だけ低下)
     "-msse2",
+    # ★読み切りの探索器 (code/solver/) は AVX2 と FMA の命令を使う。emcc が 128 ビットの wasm SIMD に置き換えるので ブラウザ側の条件は変わらない
+    "-mavx2", "-mfma",
     # ★重みファイル。WASM はファイルを読めないので MEMFS に埋め込む (engine_api2.cpp の MODELS[])
     #   ディレクトリごと埋め込むので、weights/ に .txt を足せば再ビルドだけで選べるようになる
     #   (表示名とパスは engine_api2.cpp の MODELS[] に 1 行足すこと)
@@ -61,6 +63,11 @@ $flags = @(
     # ★面パターン表の重み (バイナリ)  公開するモデルのファイルだけを埋め込む
     "--embed-file", "weights/release/plane/Mercury.bin@/weights/release/plane/Mercury.bin",
     "--embed-file", "weights/release/plane/Mercury2.bin@/weights/release/plane/Mercury2.bin",
+    # ★高速版  設定 (.fast) と 同梱の重み (.bin) の 2 つで 1 モデル
+    "--embed-file", "weights/release/fast/Venus.fast@/weights/release/fast/Venus.fast",
+    "--embed-file", "weights/release/fast/Venus.bin@/weights/release/fast/Venus.bin",
+    # ★読み切りの探索器は再帰が深いので 既定 (64 KB) より広げる
+    "-sSTACK_SIZE=4MB",
     "-sALLOW_MEMORY_GROWTH=1", "-sINITIAL_MEMORY=128MB", "-sMAXIMUM_MEMORY=512MB",
     "-sMODULARIZE=1", "-sEXPORT_ES6=1", "-sEXPORT_NAME=YonmokuModule",
     "-sENVIRONMENT=web,worker,node",

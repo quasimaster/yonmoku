@@ -100,7 +100,7 @@ async function boot() {
     const i = api.modelByStrength(k);   // 一覧は強い順(番号の順ではない)
     models.push({
       index: i,
-      engine: api.modelName(i),      // 探索エンジン名 "alpha" / "core"
+      engine: api.modelName(i),      // 探索エンジン名 "alpha" / "core" / "plane" / "fast"
       weights: api.modelWeights(i),  // 重みバージョン "ver7.2" など
       available: api.modelAvail(i) === 1,
       isDefault: i === api.modelDef(),
@@ -136,7 +136,7 @@ function useModel(index) {
   return api.setModel(index) === 0;
 }
 
-// 最終盤の判定表(約 31 MB)は、使う探索(core / plane)で検討・対局を始めたときに裏で読む。届くまでは表なしで読む。
+// 最終盤の判定表(約 31 MB)は、使う探索(core / plane / fast)で検討・対局を始めたときに裏で読む。届くまでは表なしで読む。
 // この Worker は停止のたびに作り直されるので、1 秒たっても使われているときだけ読む(すぐ捨てられる Worker で無駄に読まない)。
 // 読み筋専用の Worker では読まない(メモリが約 100 MB 増えるため)。
 let table = 0;   // 0 = まだ / 1 = 予約・読み込み中・済み

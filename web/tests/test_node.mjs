@@ -102,16 +102,20 @@ for (let i = 0; i < api.modelNum(); i++) {
 const modelNames = [...Array(api.modelNum())].map((_, i) => `${api.modelName(i)}/${api.modelWeights(i)}`);
 const coreId = modelNames.findIndex((s) => s.startsWith('core/'));
 const planeId = modelNames.findIndex((s) => s.startsWith('plane/'));
-check(api.modelNum() === 7, `7 models advertised (${api.modelNum()})`);
-check(modelNames.join(' ') === 'alpha/ver7.2 alpha/ver8.1 alpha/ver8.2 alpha/ver8.2.5 core/ver1.0 plane/Mercury plane/Mercury2',
+check(api.modelNum() === 8, `8 models advertised (${api.modelNum()})`);
+check(modelNames.join(' ') === 'alpha/ver7.2 alpha/ver8.1 alpha/ver8.2 alpha/ver8.2.5 core/ver1.0 plane/Mercury plane/Mercury2 fast/Venus',
       `model list = ${modelNames.join(' ')}`);
 check([...Array(api.modelNum())].every((_, i) => api.modelAvail(i) === 1), 'every weights file loaded');
 const byStrength = [...Array(api.modelNum())].map((_, k) => modelNames[api.modelByStrength(k)]);
-check(byStrength.join(' ') === 'plane/Mercury2 plane/Mercury core/ver1.0 alpha/ver8.2.5 alpha/ver8.2 alpha/ver8.1 alpha/ver7.2', `strongest first = ${byStrength.join(' ')}`);
+check(byStrength.join(' ') === 'fast/Venus plane/Mercury2 plane/Mercury core/ver1.0 alpha/ver8.2.5 alpha/ver7.2 alpha/ver8.2 alpha/ver8.1', `strongest first = ${byStrength.join(' ')}`);
 check(api.modelByStrength(-1) === -1 && api.modelByStrength(api.modelNum()) === -1, 'strength rank out of range rejected');
 check(modelNames[api.modelDefault()] === byStrength[0] && api.modelCur() === api.modelDefault(), `default is the strongest model and the engine starts with it (${api.modelCur()})`);
 check(api.setModel(coreId) === 0 && api.modelCur() === coreId, 'switch to core');
 check(api.setModel(planeId) === 0 && api.modelCur() === planeId, 'switch to plane');
+const fastId = modelNames.findIndex((s) => s.startsWith('fast/'));
+api.newGame(1, 3);
+check(api.currentPly() === 10, `plane reads as many plies as the schedule says (${api.currentPly()})`);
+check(api.setModel(fastId) === 0 && api.modelCur() === fastId && api.currentPly() === 12, `switch to fast, which reads 2 plies deeper (${api.currentPly()})`);
 check(api.setModel(2) === 0 && api.modelCur() === 2, 'switch to alpha ver8.2');
 check(api.setModel(0) === 0 && api.modelCur() === 0 && modelNames[0] === 'alpha/ver7.2', 'switch to the builtin alpha ver7.2');
 check(api.setModel(99) === -1, 'unknown model rejected');

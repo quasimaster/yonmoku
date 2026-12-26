@@ -33,4 +33,7 @@ struct EvalFnCore3
 #endif
 		return EvalFnCore2{w, sec}(board, rMe, rYou, hand);
 	}
+
+	// 手の並べ替え用の静的評価(c で次に打つ側から見た値)。高速版の探索(forward_prune.hpp)だけが使う
+	int order_value(const BoardInc2& c) const { return (*this)(c, Board::reach(c.b.Me), Board::reach(c.b.You), c.b.valid_move()); }
 };

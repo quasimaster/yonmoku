@@ -4,6 +4,7 @@
 #include "eval_weights_plane.hpp"   // PlaneWeights / plane_feat
 
 // 評価値 = 鉛直 10 面の面パターン表の重みの和(面の評価値だけ。現行の項は使わない)。
+// 設計: docs/設計書/評価関数パラメータ/investigation-plane-pattern-features.md §7
 //
 // - turn < 60 : 10 面の重みの和だけ。既存 29 本・核 6 本は足さない。
 //   重み表は 葉局面の手番 で選ぶ(turn 奇数 = 黒番 → 先手用 / turn 偶数 = 白番 → 後手用)。
@@ -26,4 +27,7 @@ struct EvalFnPlane
 		if (turn >= 60) return EvalFnCore3{&EvalWeightsCore2::builtin(), sec}(board, rMe, rYou, hand);
 		return plane_feat::term(board.b.Me, board.b.You, pw->table(sec));
 	}
+
+	// 手の並べ替え用の静的評価(b で次に打つ側から見た値)。高速版の探索(forward_prune.hpp)だけが使う
+	int order_value(const Board& b) const { return plane_feat::term(b.Me, b.You, pw->table((b.turn() & 1) == 0)); }
 };

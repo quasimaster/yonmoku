@@ -108,7 +108,7 @@ async function boot() {
     const i = api.modelByStrength(k);   // 一覧は強い順(番号の順ではない)
     models.push({
       id: i,
-      name: api.modelName(i),        // 探索エンジン名 "alpha" / "core"
+      name: api.modelName(i),        // 探索エンジン名 "alpha" / "core" / "plane" / "fast"
       weights: api.modelWeights(i),  // 重みバージョン "ver7.2" / "ver8.2.5" など
       available: api.modelAvail(i) === 1,
     });
@@ -199,8 +199,8 @@ function readSchedule() {
 
 function post(msg) { self.postMessage(msg); }
 
-// 最終盤の判定表(約 31 MB)は、使う探索(core / plane)のモデルで最初の手が打たれたときか、そのモデルに替えたときに、裏で読む。
-// 既定のモデル(plane)でも、画面を開いただけでは読まない。届くまでは表なしで読む。
+// 最終盤の判定表(約 31 MB)は、使う探索(core / plane / fast)のモデルで最初の手が打たれたときか、そのモデルに替えたときに、裏で読む。
+// 既定のモデル(fast)でも、画面を開いただけでは読まない。届くまでは表なしで読む。
 // 失敗したら、新しい対局を始めるかモデルを替えるまで、やり直さない(つながりにくいときに、毎手 約 31 MB を取りに行かないように)。
 let table = 0;   // 0 = まだ / 1 = 読み込み中か済み / 2 = 失敗した
 function wantTable() {

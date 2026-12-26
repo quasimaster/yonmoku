@@ -376,6 +376,7 @@ function scheduleError(code) {
 // core は同じ読み手数でも alpha の 3〜4 倍のノードを探索する(実測: 標準で 35M → 124M ノード。
 // docs/実行結果/benchmark-results-web-model-select.md)ので、しきい値を 1 段下げる。
 // plane も core と同じ探索なので、同じしきい値を使う。
+// fast(Venus)は枝刈りで軽いので alpha と同じ(実測: 「最強」でも 1 手 最長 約 2 秒)。
 function heavyRows(rows) {
   const limit = isCoreModel() ? 12 : 16;
   return rows.filter(([t, n]) => t <= 20 && n >= limit);
