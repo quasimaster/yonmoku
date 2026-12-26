@@ -339,12 +339,38 @@ static int run(const Config& cfg, const vector<vector<pair<int, int> > >& openin
 	// (教師データは games.csv に書くので失われない。エラーは cerr に出る)。
 	struct NullBuf : std::streambuf { int overflow(int c) override { return c; } } nullbuf;
 	std::streambuf* cout_orig = cout.rdbuf(&nullbuf);
+	// ---- スレッドごとの様子(workers.txt。UI が、詰まっている対局を見つけるのに使う)----
+	// 終わらない対局は標準出力に何も出ないので、打っている途中の対局の経過時間を 2 秒ごとに書く。対局の中身には関係しない
+	struct WorkerView { long long g = -1, last_g = -1; double last_sec = 0; chrono::steady_clock::time_point start; };   // g = 打っている試合(-1 = 休み)
+	vector<WorkerView> view(cfg.max_threads);
+	std::mutex view_mtx;
+	const string workers_path = (fs::path(cfg.run_dir) / "workers.txt").string();
+	auto write_workers = [&] {
+		string s = "time " + to_string((long long)std::time(nullptr)) + "\n";
+		{
+			lock_guard<mutex> lk(view_mtx);
+			const auto now = chrono::steady_clock::now();
+			for(size_t i = 0; i < view.size(); i++)
+			{
+				const WorkerView& v = view[i];
+				char buf[160];
+				snprintf(buf, sizeof buf, "w %d %lld %.1f %lld %.3f\n", (int)i + 1, v.g, v.g < 0 ? 0.0 : chrono::duration<double>(now - v.start).count(), v.last_g, v.last_sec);
+				s += buf;
+			}
+		}
+		FILE* f = fopen((workers_path + ".tmp").c_str(), "wb");
+		if(!f) return;
+		const bool ok = fwrite(s.data(), 1, s.size(), f) == s.size();
+		std::error_code wec;                                             // 読まれている最中は置き換えられない。次の回に書ければよい
+		if(fclose(f) == 0 && ok) fs::rename(workers_path + ".tmp", workers_path, wec);
+	};
 	apply_schedule(true);
+	write_workers();
 	std::thread monitor([&] {
 		while(!fin.load())
 		{
 			for(int i = 0; i < 20 && !fin.load(); i++) std::this_thread::sleep_for(std::chrono::milliseconds(100));
-			if(!fin.load()) apply_schedule(false);
+			if(!fin.load()) { apply_schedule(false); write_workers(); }
 		}
 	});
 
@@ -353,13 +379,14 @@ static int run(const Config& cfg, const vector<vector<pair<int, int> > >& openin
 	vector<std::thread> pool;
 	for(int w = 0; w < cfg.max_threads; w++)
 	{
-		pool.emplace_back([&] {
+		pool.emplace_back([&, w] {
 			while(gate.acquire())
 			{
 				const size_t k = next++;
 				if(k >= todo.size()) { gate.exhaust(); gate.release(); break; }
 				const long long g = todo[k];
 				const auto st = chrono::steady_clock::now();
+				{ lock_guard<mutex> lk(view_mtx); view[w].g = g; view[w].start = st; }
 
 				// ↓ 移す前の自己対戦部と同じ 1 局
 				AIT p1(level, make_eval(false));
@@ -391,6 +418,7 @@ static int run(const Config& cfg, const vector<vector<pair<int, int> > >& openin
 					       ndone, total, cnt[Color::White], cnt[Color::Black], cnt[Color::Draw], gate.get_active(), last_target, g, sec);
 					fflush(stdout);
 				}
+				{ lock_guard<mutex> lk(view_mtx); view[w].g = -1; view[w].last_g = g; view[w].last_sec = sec; }
 				gate.release();
 			}
 		});

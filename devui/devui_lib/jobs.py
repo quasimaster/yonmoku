@@ -8,6 +8,7 @@
     control.txt   (自己対戦)時間帯別スレッド数と停止の指示
     games.csv     (自己対戦)1 局ごとの記録
     threads.log   (自己対戦)目標スレッド数が変わった記録
+    workers.txt   (自己対戦)スレッドごとの、打っている対局の経過時間と直前の対局の時間(2 秒ごとに上書き)
 """
 import collections
 import json
@@ -154,6 +155,7 @@ class Tracker:
         self.sec_n = 0          # 自己対戦: 終わった全局の所要時間の個数・和・二乗和(残り時間の予測に使う)
         self.sec_sum = 0.0
         self.sec_sq = 0.0
+        self.recent = collections.deque(maxlen=2000)   # 最近の 1 局の時間(長すぎる対局の境目を決めるのに使う)
         self.cv = {}            # plane: (side, fold) -> [[it, val, train]]
         self.cv_done = set()
         self.final_done = 0
@@ -203,6 +205,7 @@ def _update_tracker(jid, d, kind):
                 tr.sec_n += 1
                 tr.sec_sum += x
                 tr.sec_sq += x * x
+                tr.recent.append(x)
             elif line.startswith("@@S ") or line.startswith("@@T "):
                 tr.last.update(_kv(line))
         elif kind == "train":
@@ -268,6 +271,39 @@ def _selfplay_eta(n, sec_sum, sec_sq, left, sch):
     return out
 
 
+WORKERS_STALE = 15      # workers.txt がこの秒数より古ければ、様子が分からないとみなす(ふつうは 2 秒ごと)
+
+
+def _workers(d, job, recent):
+    """スレッドごとの様子と、詰まっていないかの判定。workers.txt を書かない前のプログラムで動いていれば None。
+
+    終わらない対局はログに出ないので、終わった対局の時間ではなく、打っている途中の対局の経過時間で判定する。
+    「長い」「詰まり」の境目は、最近の 2,000 局の 99 % が収まる時間の 10 倍・50 倍(ただし 1 分・10 分より短くしない)。
+    モデルや読みの深さで 1 局の時間が大きく違うため。上位 1 % は見ないので、詰まった局が混ざっても境目はほとんど動かない。
+    """
+    try:
+        lines = (d / "workers.txt").read_text(encoding="utf-8").split("\n")
+        t = int(lines[0].split()[1])
+        rows = [x.split() for x in lines[1:] if x.startswith("w ")]
+        rows = [(int(r[1]), int(r[2]), float(r[3]), int(r[4]), float(r[5])) for r in rows]
+    except (OSError, ValueError, IndexError):
+        return None
+    if t < int(job["attempts"][-1]["started_ts"]):    # 再開する前のもの
+        return None
+    age = max(0.0, time.time() - t)
+    s = sorted(recent)
+    p99 = s[int(len(s) * 0.99)] if len(s) >= 100 else 30.0      # 少ないうちは、長めにみておく
+    long_sec, stuck_sec = max(60.0, 10 * p99), max(600.0, 50 * p99)
+    out = []
+    for i, g, el, lg, ls in rows:
+        el = el + age if g >= 0 else None
+        level = "idle" if el is None else "stuck" if el >= stuck_sec else "long" if el >= long_sec else "ok"
+        out.append({"n": i, "game": g if g >= 0 else None, "elapsed": el, "last_game": lg if lg >= 0 else None, "last_sec": ls if lg >= 0 else None, "level": level})
+    levels = {w["level"] for w in out}
+    level = "unknown" if age > WORKERS_STALE else next((x for x in ("stuck", "long", "ok") if x in levels), "idle")
+    return {"level": level, "age": age, "long_sec": long_sec, "stuck_sec": stuck_sec, "threads": out}
+
+
 def _attempt_elapsed(job, state):
     total = 0.0
     for a in job.get("attempts") or []:
@@ -294,6 +330,8 @@ def _progress(jid, d, job, state):
         p["fraction"] = done / total if total else 0
         if state == "running" and tr.sec_n and done < total:
             p.update(_selfplay_eta(tr.sec_n, tr.sec_sum, tr.sec_sq, total - done, job["settings"]["schedule"]))
+        if state == "running" and job.get("attempts"):
+            p["workers"] = _workers(d, job, tr.recent)
     elif kind == "train":
         t = job["settings"]["type"]
         if t == "plane":
