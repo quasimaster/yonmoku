@@ -30,6 +30,28 @@
         "Venus"
       ],
       "renamed": "2026-12-26T12:24:57+09:00"
+    },
+    {
+      "name": "Venus",
+      "type": "fast",
+      "path": "weights/release/fast/Venus.fast",
+      "sha256": "cc9706ae2f9fbc531cb5788b5c5c230ea0e62fdf421854f75892b4d19d2e25ab",
+      "display_name": "Venus",
+      "weights": {
+        "path": "weights/release/fast/Venus.bin",
+        "sha256": "9a15c87497cb0ca896aa36a05cf5b8868b7c5baa5d64a04f05ea72fd68baae52"
+      },
+      "source": {
+        "id": "fast-elmo_ver1_s27",
+        "path": "weights/fast/elmo_ver1_s27.fast",
+        "sha256": "318e304caf9374355610b4bcc81ab0dccb87e55fa388c9488f004eece5b6926f",
+        "base": {
+          "id": "plane-elmo_ver1",
+          "path": "weights/plane/elmo_ver1.bin",
+          "sha256": "9a6d087cb1535d14468048e74295d955702711febfb47c81c8f2ad19147052e7"
+        }
+      },
+      "released": "2026-12-26T17:41:48+09:00"
     }
   ]
 }

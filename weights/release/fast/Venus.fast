@@ -1,0 +1,32 @@
+yonmoku-fast 1
+# 高速版モデル: 元の重み(base)はそのまま使い、見込みの薄い手を浅く読む。形式は code/fast_model.hpp、設定の意味は code/forward_prune.hpp
+name Venus
+base fast/Venus.bin
+base_sha256 9a15c87497cb0ca896aa36a05cf5b8868b7c5baa5d64a04f05ea72fd68baae52
+stages 1:9,19:11,27:13,35:15,39:27
+depth_plus 2
+lmr 3 4 2
+order 3
+cut 4 2.0
+solver v3 27
+# level 手読んだ値 - 静的評価。手数の区分(〜14, 15〜20, 21〜26, 27〜32, 33〜)、level、平均、標準偏差
+sigma 0 1 48.4 67.9
+sigma 0 2 19.3 71.0
+sigma 0 3 53.0 95.8
+sigma 0 4 20.6 100.2
+sigma 1 1 55.6 111.1
+sigma 1 2 27.8 119.5
+sigma 1 3 64.1 155.6
+sigma 1 4 25.7 163.5
+sigma 2 1 96.6 171.1
+sigma 2 2 45.3 173.9
+sigma 2 3 114.7 230.7
+sigma 2 4 34.0 244.7
+sigma 3 1 177.4 235.8
+sigma 3 2 63.7 259.0
+sigma 3 3 186.0 319.4
+sigma 3 4 41.0 344.3
+sigma 4 1 255.4 319.3
+sigma 4 2 75.2 328.2
+sigma 4 3 257.4 407.2
+sigma 4 4 26.8 446.9

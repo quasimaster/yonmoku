@@ -45,12 +45,12 @@ check(ready.profiles[3].rows.map((r) => r.join(':')).join(' ') === '1:10 21:10 2
       'profile rows are opened into a schedule');
 console.log('  profiles:', ready.profiles.map((p) => `${p.id}:${p.name}[${p.plies.join('/')}]`).join(' '));
 
-check(Array.isArray(ready.models) && ready.models.length === 7, `7 models advertised (${ready.models.length})`);
+check(Array.isArray(ready.models) && ready.models.length === 8, `8 models advertised (${ready.models.length})`);
 check(ready.models.map((m) => `${m.name}/${m.weights}`).join(' ')
-      === 'plane/Mercury2 plane/Mercury core/ver1.0 alpha/ver8.2.5 alpha/ver8.2 alpha/ver8.1 alpha/ver7.2', 'model list, strongest first');
+      === 'fast/Venus plane/Mercury2 plane/Mercury core/ver1.0 alpha/ver8.2.5 alpha/ver7.2 alpha/ver8.2 alpha/ver8.1', 'model list, strongest first');
 check(ready.models.every((m) => m.available), 'every weights file loaded');
-check(ready.defaultModel === 6 && ready.models[0].id === 6, `default model = ${ready.defaultModel} (plane / Mercury2, the strongest)`);
-check(ready.models.map((m) => m.id).join(' ') === '6 5 4 3 2 1 0', 'model ids used by saved settings are unchanged');
+check(ready.defaultModel === 7 && ready.models[0].id === 7, `default model = ${ready.defaultModel} (fast / Venus, the strongest)`);
+check(ready.models.map((m) => m.id).join(' ') === '7 6 5 4 3 0 2 1', 'model ids used by saved settings are unchanged');
 console.log('  models:', ready.models.map((m) => `${m.id}:${m.name}[${m.weights}]${m.available ? '' : '(NA)'}`).join(' '));
 check(ready.limits.maxRows === 8 && ready.limits.maxPly === 30 && ready.limits.minPly === 2,
       `limits = ${JSON.stringify(ready.limits)}`);
@@ -129,7 +129,7 @@ console.log('\n=== endgame table ===');
   await move(0, 0);
   check(fetched.length === 0, 'alpha never fetches the table');
   send({ type: 'setModel', model: ready.defaultModel }); await waitFor('state');
-  check(fetched.length === 2 && (await waitFor('table')).ok === true, 'switching to plane loads the table');
+  check(fetched.length === 2 && (await waitFor('table')).ok === true, 'switching to the default model loads the table');
   send({ type: 'newGame', humanIsBlack: true, profile: 0 }); await waitFor('state');
   s = await move(0, 0);
   check(fetched.length === 2 && s.moveCount === 2, 'the table is loaded only once');

@@ -46,6 +46,11 @@
 #ifndef USE_ENDGAME_TABLE
 #define USE_ENDGAME_TABLE 2
 #endif
+// 読み切りの探索器(../solver/)。設定に solver の行がある高速版(fast)のモデルだけが使う。上の判定表を読むまでは使わない。
+//   AVX2 と FMA の命令を使う。WASM では Emscripten が 128 ビットの SIMD に置き換える(web/tools/build.ps1 の -mavx2 -mfma)。
+#ifndef USE_SOLVER
+#define USE_SOLVER 1
+#endif
 
 // ★ ai_player_pvs_inc_id{,2}.hpp の YON_DEPTH_TARGET(turn, level) から呼ばれる。
 //    マクロは前処理で展開されるだけなので、テンプレート定義より前に宣言が要る。
@@ -70,6 +75,9 @@ inline int yon_depth_target(int turn, int level);
 
 // --- plane: main_plane.cpp と同じ評価関数(探索は core と共有)---
 #include "../evaluate_plane.hpp"
+
+// --- fast(高速版): plane の評価関数 + 見込みの薄い手を浅く読む枝刈り + 読み切りの探索器 ---
+#include "../fast_model.hpp"
 
 #include <cmath>
 
@@ -96,6 +104,7 @@ struct EvalFnCoreOrPlane
 
 using AIAlpha = AIPlayerPVSIncID<EvalFn>;
 using AICore  = AIPlayerPVSIncID2<EvalFnCoreOrPlane>;   // core と plane の両方がこの型を使う
+using AIFast  = AIPlayerPVSIncID2<EvalFnPlane, true>;   // 高速版
 
 // ===== モデル =====
 // 1 モデル = (探索エンジン, 重みファイル) の組。重みは web/tools/build.ps1 が --embed-file で
@@ -104,6 +113,7 @@ using AICore  = AIPlayerPVSIncID2<EvalFnCoreOrPlane>;   // core と plane の両
 //   ★番号はブラウザに保存された設定が使うので、並びの順番は変えない。画面に出す順番と既定は MODEL_BY_STRENGTH で決める。
 static const int ENGINE_ALPHA = 0;   // ai_player_pvs_inc_id  + evaluate_alpha_inc_tbl_w  (main_alpha_..._w 相当)
 static const int ENGINE_CORE  = 1;   // ai_player_pvs_inc_id2 + evaluate_core2            (main_core2 相当)
+static const int ENGINE_FAST  = 3;   // plane の重み + 枝刈り(forward_prune.hpp)+ 読み切りの探索器(solver/)。path は設定ファイル(*.fast)
 static const int ENGINE_PLANE = 2;   // ai_player_pvs_inc_id2 + evaluate_plane            (面パターン表だけで評価。path はバイナリ)
 
 struct ModelDef
@@ -121,15 +131,15 @@ static const ModelDef MODELS[] = {
 	{ ENGINE_CORE,  "ver1.0",   "/weights/core/ver1_0_core.txt"    },
 	{ ENGINE_PLANE, "Mercury",  "/weights/release/plane/Mercury.bin" },
 	{ ENGINE_PLANE, "Mercury2", "/weights/release/plane/Mercury2.bin" },
+	{ ENGINE_FAST,  "Venus",    "/weights/release/fast/Venus.fast" },
 };
 static const int MODEL_NUM     = (int)(sizeof(MODELS) / sizeof(MODELS[0]));
 
 // 強い順に並べたモデルの番号。画面の一覧はこの順に並び、既定は先頭(いちばん強いモデル)。
 //   モデルを足したら、レーティングの計測(Rating/)の順に従って、ここにも入れること。
-//   根拠(2026-12-26、8 手読み + 35 手目の全読み、TrueSkill の μ):
-//     Mercury2 29.39 / Mercury 28.03 / core ver1.0 27.25 / ver8.2.5 26.87 / ver7.2 26.66
-//   ver8.2 と ver8.1 は計測していないので、ver8.2.5 と ver7.2 の間に、版の新しい順に置いた。
-static constexpr int MODEL_BY_STRENGTH[] = { 6, 5, 4, 3, 2, 1, 0 };
+//   根拠(2026-12-26 17:01 の計測。8 手読み + 35 手目の全読み、TrueSkill の μ):
+//     Venus 29.19 / Mercury2 27.21 / Mercury 24.82 / core ver1.0 23.81 / ver8.2.5 23.36 / ver7.2 23.18 / ver8.2 23.14 / ver8.1 22.99
+static constexpr int MODEL_BY_STRENGTH[] = { 7, 6, 5, 4, 3, 0, 2, 1 };
 static constexpr bool model_order_ok()   // すべてのモデルがちょうど 1 回ずつ入っているか
 {
 	if (sizeof(MODEL_BY_STRENGTH) / sizeof(int) != sizeof(MODELS) / sizeof(MODELS[0])) return false;
@@ -140,7 +150,7 @@ static constexpr bool model_order_ok()   // すべてのモデルがちょうど
 static_assert(model_order_ok(), "MODEL_BY_STRENGTH must list every model exactly once");
 static const int MODEL_DEFAULT = MODEL_BY_STRENGTH[0];
 
-static const char* ENGINE_NAME[3] = { "alpha", "core", "plane" };
+static const char* ENGINE_NAME[4] = { "alpha", "core", "plane", "fast" };
 
 // ===== 難易度プロファイル(スケジュールの出発点として残す)=====
 // 値は「読み手数 N」。内部の探索深さは d = N - 1。N は必ず偶数(評価関数の偶数手読み前提)。
@@ -187,7 +197,8 @@ static vector<pair<int, int> >   g_hand;               // ★棋譜。唯一の�
 static Game*                     g_dummy   = nullptr;  // AI が game->evaluates*_tmp[] を書くために必須
 static AIAlpha*                  g_alpha   = nullptr;  // ★使っていないほうは必ず nullptr(TT 64MB を二重に持たない)
 static AICore*                   g_core    = nullptr;
-static Player*                   g_cur     = nullptr;  // g_alpha か g_core のどちらか
+static AIFast*                   g_fast    = nullptr;
+static Player*                   g_cur     = nullptr;  // g_alpha・g_core・g_fast のどれか
 static int                       g_model   = MODEL_DEFAULT;
 static bool                      g_human_is_white = true;
 static int                       g_profile = PROFILE_DEFAULT;   // -1 = カスタム(表を直接編集した)
@@ -220,7 +231,7 @@ static const EvalWeightsCore2* model_weights(int i)
 	if (i < 0 || i >= MODEL_NUM) return nullptr;
 	if (g_w_state[i] == 0)
 	{
-		if (MODELS[i].path == nullptr || MODELS[i].engine == ENGINE_PLANE)
+		if (MODELS[i].path == nullptr || MODELS[i].engine == ENGINE_PLANE || MODELS[i].engine == ENGINE_FAST)
 		{
 			// plane の path は面の重み(バイナリ)なのでここでは読まない。既存の重みは組み込み既定値を入れておく
 			// (面だけの評価では参照されない。turn >= 60 の最終盤評価は重みに依存しない)。
@@ -259,6 +270,31 @@ static const PlaneWeights* plane_weights(int i)
 	return g_pw_state[i] == 1 ? &g_pw[i] : nullptr;
 }
 
+// 高速版のモデル(設定 + 同梱した面の重み)。読み込みは最初に必要になったときの 1 回だけ。
+struct FastSlot { FastModel model; PlaneWeights pw; };
+static FastSlot      g_fm[MODEL_NUM];
+static unsigned char g_fm_state[MODEL_NUM];   // 0 = 未試行 / 1 = 読めた / 2 = 読めなかった
+
+static const FastSlot* fast_slot(int i)
+{
+	if (i < 0 || i >= MODEL_NUM || MODELS[i].engine != ENGINE_FAST) return nullptr;
+	if (g_fm_state[i] == 0)
+	{
+		// 面の重みを使うものだけに対応する。native 検証用のパスは plane_weights と同じ
+		bool ok = false;
+		static const char* prefix[] = { "/", "", "../", "../../" };
+		for (int k = 0; k < 4 && !ok; k++)
+		{
+			string err;
+			EvalWeightsCore2 cw;
+			g_fm[i] = FastSlot();
+			ok = g_fm[i].model.load(string(prefix[k]) + (MODELS[i].path + 1), g_fm[i].pw, cw, &err) && g_fm[i].model.is_plane();
+		}
+		g_fm_state[i] = ok ? 1 : 2;
+	}
+	return g_fm_state[i] == 1 ? &g_fm[i] : nullptr;
+}
+
 // core / plane の評価関数(AICore に入れる)。plane なら面の重みを付ける。
 static inline EvalFnCoreOrPlane core_eval(int i, bool sec)
 {
@@ -281,6 +317,11 @@ static inline const char* model_weights_name(int i)
 		const PlaneWeights* pw = plane_weights(i);
 		return (pw && !pw->name.empty()) ? pw->name.c_str() : MODELS[i].label;
 	}
+	if (MODELS[i].engine == ENGINE_FAST)
+	{
+		const FastSlot* f = fast_slot(i);
+		return f ? f->model.name.c_str() : MODELS[i].label;
+	}
 	const EvalWeightsCore2* w = model_weights(i);
 	if (w && !w->base.name.empty()) return w->base.name.c_str();
 	return MODELS[i].label;
@@ -290,6 +331,7 @@ static inline bool model_ok(int i)
 {
 	if (i < 0 || i >= MODEL_NUM) return false;
 	if (MODELS[i].engine == ENGINE_PLANE) return plane_weights(i) != nullptr;
+	if (MODELS[i].engine == ENGINE_FAST)  return fast_slot(i) != nullptr;
 	return MODELS[i].engine == ENGINE_ALPHA ? alpha_weights(i) != nullptr
 	                                        : model_weights(i) != nullptr;
 }
@@ -297,6 +339,7 @@ static inline bool model_ok(int i)
 // ===== 読み深さフック =====
 // ai_player_pvs_inc_id{,2}.hpp の d_target がこれを呼ぶ。level は AI インスタンスの読み手数だが、
 // 読み手数はスケジュール表から引くので使わない。
+// 高速版は、表の読み手数より depth_plus(Venus は 2)手深く読む。枝刈りで軽くなる分を深さに回す設定で、強さの計測(Rating/)と同じ。
 inline int yon_depth_target(int turn, int level)
 {
 	(void)level;
@@ -307,6 +350,7 @@ inline int yon_depth_target(int turn, int level)
 		if (turn >= g_sched_turn[i]) n = g_sched_ply[i];
 		else break;                              // 昇順なのでここで打ち切れる
 	}
+	if (g_fast) n = max(SCHED_MIN_PLY, n + fast_slot(g_model)->model.depth_plus);
 	return n - 1;   // 総読み手数 N = d + 1
 }
 
@@ -327,6 +371,27 @@ static inline int landing_z(int x, int y)
 	return -1;
 }
 
+// mb メガバイトを確保できるか。足りないまま確保しようとするとモジュールごと止まるので、大きな表を作る前に確かめる
+static bool can_alloc(int mb)
+{
+	void* volatile probe = malloc((size_t)mb << 20);
+	if (!probe) return false;
+	free(probe);
+	return true;
+}
+
+#if USE_SOLVER
+// 読み切りの探索器を使えるか。判定表を読んだ後、高速版のモデルを初めて使うときに、作業用の表(約 170 MB)を用意する。
+// メモリが足りなければ使わない(いままでの読みだけで打つ)
+static bool solver_usable()
+{
+	static int state = 0;   // 0 = まだ / 1 = 使える / 2 = メモリが足りない
+	if (!solver_v3::ATLAS) return false;
+	if (state == 0) state = can_alloc(200) ? 1 : 2;
+	return state == 1;
+}
+#endif
+
 // 置換表を空にする。new_search() の世代更新では不十分。
 static inline void clear_tt()
 {
@@ -339,6 +404,18 @@ static inline void clear_tt()
 	{
 		for (unsigned long long i = 0; i <= g_core->tt.mask; i++) g_core->tt.table[i].bound = TT_EMPTY;
 		g_core->tt.generation = 0;
+	}
+	if (g_fast)
+	{
+		for (unsigned long long i = 0; i <= g_fast->tt.mask; i++) g_fast->tt.table[i].bound = TT_EMPTY;
+		g_fast->tt.generation = 0;
+		g_fast->tt_pruned = false;
+#if USE_SOLVER
+		// 読み切りの探索器の表も空にする(前の局の続きで読むと、上限を超えるかどうかが変わりうる)。判定表を読むまでは使わない
+		const bool ready = solver_usable();
+		if (ready) solver::reset();
+		g_fast->solver_setting = ready ? &fast_slot(g_model)->model.solver : nullptr;
+#endif
 	}
 }
 
@@ -366,10 +443,11 @@ static inline int sched_head_ply() { return g_sched_len > 0 ? g_sched_ply[0] : 1
 // 現在のモデルの AI を用意する。モデルが変わるときだけ作り直す。
 static void ensure_ai()
 {
-	if (!model_ok(g_model)) g_model = MODEL_DEFAULT;   // 重みが読めなければ既定モデルに落とす
+	if (!model_ok(g_model)) g_model = 0;   // 重みが読めなければ、必ず使える alpha / ver7.2(組み込み)に落とす
 
 	const bool need_alpha = (MODELS[g_model].engine == ENGINE_ALPHA);
-	const bool have       = need_alpha ? (g_alpha != nullptr) : (g_core != nullptr);
+	const bool need_fast  = (MODELS[g_model].engine == ENGINE_FAST);
+	const bool have       = need_alpha ? (g_alpha != nullptr) : need_fast ? (g_fast != nullptr) : (g_core != nullptr);
 
 	if (!have)
 	{
@@ -377,12 +455,18 @@ static void ensure_ai()
 		delete g_dummy; g_dummy = nullptr;
 		delete g_alpha; g_alpha = nullptr;
 		delete g_core;  g_core  = nullptr;
+		delete g_fast;  g_fast  = nullptr;
 		g_cur = nullptr;
 
 		if (need_alpha)
 		{
 			g_alpha = new AIAlpha(sched_head_ply(), EvalFn{alpha_weights(g_model), false}, TT_BITS);
 			g_cur = g_alpha;
+		}
+		else if (need_fast)
+		{
+			g_fast = new AIFast(sched_head_ply(), EvalFnPlane{&fast_slot(g_model)->pw}, TT_BITS);
+			g_cur = g_fast;
 		}
 		else
 		{
@@ -410,6 +494,16 @@ static void ensure_ai()
 		g_core->level = sched_head_ply();
 		g_core->set_random(0);
 		g_core->evaluate_func = core_eval(g_model, g_human_is_white);   // ★core ⇔ plane の切り替えもここで反映される
+	}
+	else if (g_fast)
+	{
+		const FastSlot* f = fast_slot(g_model);
+		g_fast->set_game(g_dummy);
+		g_fast->level = sched_head_ply();
+		g_fast->set_random(0);
+		g_fast->evaluate_func = EvalFnPlane{&f->pw};   // 重み表は葉の手番で選ぶので、先後の差し替えは要らない
+		g_fast->prune = &f->model.prune;
+		if (!have) clear_tt();                         // 読み切りの探索器の準備
 	}
 	g_eval_sec = g_human_is_white;   // ★研究モードの set_eval_side() と食い違わせない
 }
@@ -694,6 +788,8 @@ static int analyze_impl(int n, int top_k, int fresh_tt, int deadline_ms)
 	// ★解析する局面の手番に評価関数の先後エントリを合わせる(対局モードは AI の色で固定)
 	const bool sec = (g_board.turn() % 2 == 0);
 	set_eval_side(sec);
+	// 高速版も、解析では枝刈りをしない(「N 手読みちょうど」の値を出す画面なので)。対局で枝刈りをした値は使わない
+	if (g_fast && g_fast->tt_pruned) clear_tt();
 
 	const int turn = g_board.turn();
 	const int d    = n - 1;
@@ -760,6 +856,7 @@ static int analyze_impl(int n, int top_k, int fresh_tt, int deadline_ms)
 		g_ana_prev_k_valid = false;
 		if (g_alpha) ana_session_reset(g_alpha);
 		if (g_core)  ana_session_reset(g_core);
+		if (g_fast)  ana_session_reset(g_fast);
 	}
 
 	// セッション開始時だけ d = 3, 5, … の梯子を登って TT と root 順を温める
@@ -776,6 +873,8 @@ static int analyze_impl(int n, int top_k, int fresh_tt, int deadline_ms)
 		const int k = (dd == d) ? top_k : 1;   // 途中の深さは最善手だけでよい
 		complete = (MODELS[g_model].engine == ENGINE_ALPHA)
 		         ? ana_root_once<AIAlpha, BoardInc >(g_alpha, dd, k, deadline_ms, st)
+		         : g_fast
+		         ? ana_root_once<AIFast,  BoardInc2>(g_fast,  dd, k, deadline_ms, st)
 		         : ana_root_once<AICore,  BoardInc2>(g_core,  dd, k, deadline_ms, st);
 		if (!complete) break;
 	}
@@ -853,11 +952,13 @@ EMSCRIPTEN_KEEPALIVE int yon_table_load(void)
 #if USE_ENDGAME_TABLE == 2
 	if (g_endgame_table.loaded()) return 1;
 	// メモリが足りないと new の失敗でモジュールごと止まるので、先に確保できるかを確かめる
-	void* volatile probe = malloc((size_t)176 << 20);
-	if (!probe) return 0;
-	free(probe);
+	if (!can_alloc(176)) return 0;
 	string err;
 	if (!g_endgame_table.load("/endgame", &err)) { printf("%s\n", err.c_str()); return 0; }
+#if USE_SOLVER
+	// 高速版の読み切りの探索器も、同じ表を読む。読めなくても、探索器なしで続けられる
+	if (can_alloc(96) && !solver::init("/endgame", &err)) printf("%s\n", err.c_str());
+#endif
 	clear_tt();                      // ★表なしで読んだ値を残さない
 	g_ana_live = false;
 	return 1;
@@ -1049,13 +1150,13 @@ EMSCRIPTEN_KEEPALIVE int yon_ana_full_scores(int n, int* out_sq, int* out_score)
 	}
 	else
 	{
-		ana_session_reset(g_core);
-		g_core->tt.new_search();
+		if (g_fast) { ana_session_reset(g_fast); g_fast->tt.new_search(); }
+		else        { ana_session_reset(g_core); g_core->tt.new_search(); }
 		const BoardInc2 bi = BoardInc2::from(g_board);
 		for (int i = 0; i < g_ana_order_n; i++)
 		{
 			BoardInc2 b = bi.place_fast_clone(g_ana_order[i]);
-			sc[m] = -g_core->evaluate_board(b, d, -INF, INF, 0);
+			sc[m] = g_fast ? -g_fast->evaluate_board(b, d, -INF, INF, 0) : -g_core->evaluate_board(b, d, -INF, INF, 0);
 			sq[m] = __builtin_ctzll(g_ana_order[i]);
 			m++;
 		}
@@ -1249,7 +1350,7 @@ EMSCRIPTEN_KEEPALIVE int yon_profile_turn(int bucket)
 // --- モデルの問い合わせ ---
 EMSCRIPTEN_KEEPALIVE int yon_model_num(void)     { return MODEL_NUM; }
 EMSCRIPTEN_KEEPALIVE int yon_model_current(void) { return g_model; }
-EMSCRIPTEN_KEEPALIVE const char* yon_model_name(int i)   // 探索エンジン名 "alpha" / "core" / "plane"
+EMSCRIPTEN_KEEPALIVE const char* yon_model_name(int i)   // 探索エンジン名 "alpha" / "core" / "plane" / "fast"
 {
 	if (i < 0 || i >= MODEL_NUM) return "";
 	return ENGINE_NAME[MODELS[i].engine];
