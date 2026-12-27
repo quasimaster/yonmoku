@@ -1,6 +1,6 @@
 """実行(自己対戦・学習・レーティング計測)の作成・起動・状態・停止・再開と、終了後のメタ情報の記録。
 
-実行 1 件 = devui/runs/<実行ID>/(設計書 §2.3)
+実行 1 件 = devui/runs/<実行ID>/
     job.json      設定・コマンド・試行(attempt)の記録
     runner.json   runner.py が書く(runner と子プロセスの PID と起動時刻)。試行ごとに上書き
     exit.json     runner.py が書く(終了コード・理由)。試行ごとに上書き
@@ -23,9 +23,9 @@ import time
 from datetime import datetime
 from pathlib import Path
 
-from . import build, meta, paths, scan, schedule, settings as local_settings, sysinfo
+from . import build, fast, meta, paths, scan, schedule, settings as local_settings, speed, sysinfo
 
-KIND_LABEL = {"selfplay": "自己対戦", "train": "学習", "rate": "レーティング計測"}
+KIND_LABEL = {"selfplay": "自己対戦", "train": "学習", "rate": "レーティング計測", "speed": "速さの計測"}
 TYPE_TARGET = {"plane": "gd_plane", "core": "gd_core", "alpha": "gd_both"}
 MB = 1024 * 1024
 
@@ -52,7 +52,7 @@ class JobError(Exception):
 # 共通
 # ---------------------------------------------------------------------------
 def run_dir(jid):
-    if not re.match(r"^[0-9]{8}-[0-9]{6}_(selfplay|train|rate)_[A-Za-z0-9_.-]+$", jid or ""):
+    if not re.match(r"^[0-9]{8}-[0-9]{6}_(selfplay|train|rate|speed)_[A-Za-z0-9_.-]+$", jid or ""):
         raise JobError("実行 ID が不正です", 404)
     d = paths.RUNS / jid
     if not d.is_dir():
@@ -62,9 +62,9 @@ def run_dir(jid):
 
 def git_commit():
     try:
-        r = subprocess.run(["git", "rev-parse", "--short", "HEAD"], cwd=paths.ROOT, capture_output=True, text=True)
+        r = subprocess.run(["git", "rev-parse", "--short", "HEAD"], cwd=paths.ROOT, capture_output=True, encoding="utf-8", errors="replace")
         c = r.stdout.strip()
-        d = subprocess.run(["git", "status", "--porcelain"], cwd=paths.ROOT, capture_output=True, text=True)
+        d = subprocess.run(["git", "status", "--porcelain"], cwd=paths.ROOT, capture_output=True, encoding="utf-8", errors="replace")   # 日本語のファイル名が出る
         return c + ("+dirty" if d.stdout.strip() else "")
     except OSError:
         return None
@@ -241,6 +241,9 @@ def _update_tracker(jid, d, kind):
                 tr.rate["all_done"], tr.rate["all_total"] = int(m.group(1)), int(m.group(2))
                 m = _RATE_ETA_RE.search(line)
                 tr.rate["eta"] = int(m.group(1)) * 3600 + int(m.group(2)) * 60 + int(m.group(3)) if m else None
+        elif kind == "speed":
+            if line.startswith("@@S ") or line.startswith("@@P "):
+                tr.last.update(_kv(line))
         if line.strip():
             tr.lines_tail.append(line)
     return tr
@@ -359,6 +362,11 @@ def _progress(jid, d, job, state):
             p["eta"] = tr.rate["eta"]
         if tr.rate.get("all_total"):
             p["fraction"] = tr.rate["all_done"] / tr.rate["all_total"]
+    elif kind == "speed":
+        done, total = int(tr.last.get("done", 0)), int(tr.last.get("total", 0))
+        p["done"], p["total"], p["fraction"] = done, total, done / total if total else 0
+        if state == "running" and done > 0 and cur_elapsed > 0:
+            p["eta"] = cur_elapsed / done * (total - done)
     p["tail"] = list(tr.lines_tail)
     return p
 
@@ -455,7 +463,7 @@ def _launch(d, job):
 
 
 def _reserved_names(kind):
-    """終わっていない(完了以外の)同じ種類の実行が使っている名前。"""
+    """終わっていない(完了以外の)同じ種類の実行が使っている名前。学習はモデル ID(評価関数の種類が違えば、同じモデル名でも別のファイルになる)。"""
     names = set()
     if paths.RUNS.exists():
         for d in paths.RUNS.iterdir():
@@ -463,7 +471,7 @@ def _reserved_names(kind):
             if j and j.get("kind") == kind and not j.get("discarded"):
                 st, _ = job_state(d)
                 if st != "completed" or not j.get("finalized"):
-                    names.add(j.get("name"))
+                    names.add(scan.model_id(j["settings"]["type"], j["name"]) if kind == "train" else j.get("name"))
     return names
 
 
@@ -517,14 +525,20 @@ def normalize_depth_stages(stages):
     return ",".join(out)
 
 
-def _past_selfplay_rate(model_type, depth, random_pct):
-    """同じ条件の過去の実測(UI で作ったデータ)から 1 局あたりの所要時間(スレッド秒)。"""
+def _play_mem(threads, solver):
+    """対局のプログラムが使うメモリの目安。solver = 読み切りの探索器を使うか(1 スレッドごとの表と、全スレッドで共有する判定表の分が増える)。"""
+    return threads * (130 + 35 * solver) * MB + 55 * solver * MB
+
+
+def _past_selfplay_rate(model, depth, random_pct):
+    """同じ条件の過去の実測(UI で作ったデータ)から 1 局あたりの所要時間(スレッド秒)。高速版は、元の種類と省き方も同じものだけ。"""
+    key = fast.method_key(model["fast"]) if model["fast"] else None
     rates = []
     for m in meta.all_dataset_metas().values():
         g = m.get("generator") or {}
         if m.get("origin") != "devui" or not g.get("game_sec_sum") or not m.get("games"):
             continue
-        if g.get("model_type") == model_type and g.get("depth_stages") == depth and g.get("random_pct") == random_pct:
+        if g.get("model_type") == model["type"] and g.get("model_fast") == key and g.get("depth_stages") == depth and g.get("random_pct") == random_pct:
             rates.append(g["game_sec_sum"] / m["games"])
     return (sum(rates) / len(rates), len(rates)) if rates else (None, 0)
 
@@ -538,8 +552,8 @@ def selfplay_estimate(q):
         games = int(q.get("games", "0"))
     except (JobError, schedule.ScheduleError, ValueError, json.JSONDecodeError) as e:
         return {"error": str(e)}
-    rate, n = _past_selfplay_rate(model["type"], depth, rnd)
-    out = {"samples": n, "mem": schedule.max_threads(sch) * 130 * MB}
+    rate, n = _past_selfplay_rate(model, depth, rnd)
+    out = {"samples": n, "mem": _play_mem(schedule.max_threads(sch), fast.solver_on(model["fast"]))}
     if rate:
         out["game_sec"] = rate
         out["eta"] = schedule.eta_seconds(sch, rate * games)
@@ -608,13 +622,16 @@ def start_selfplay(b):
         "openings": op["path"], "openings_count": op["count"], "passes": passes, "total_games": total,
         "depth_stages": depth, "random_pct": rnd, "schedule": sch, "max_threads": mt,
     }
+    if model["fast"]:
+        settings["model_base"] = model["fast"]["base_id"]
+        settings["model_fast"] = fast.method_key(model["fast"])
     cmd = [str(exe), "--model", model["abs_path"], "--openings", str(paths.ROOT / op["path"]),
            "--passes", str(passes), "--depth-stages", depth, "--random", str(rnd),
            "--run-dir", str(d), "--max-threads", str(mt),
            "--out-record", str(files["record"]), "--out-first", str(files["first_evaluate"]),
            "--out-second", str(files["second_evaluate"])]
     job = {"id": jid, "kind": "selfplay", "name": name, "created": meta.now_iso(), "settings": settings,
-           "cmd": cmd, "threads": mt, "mem_estimate": mt * 130 * MB,
+           "cmd": cmd, "threads": mt, "mem_estimate": _play_mem(mt, fast.solver_on(model["fast"])),
            "outputs": {k: str(v) for k, v in files.items()},
            "schedule_history": [{"time": meta.now_iso(), **sch}],
            "build": {"target": "selfplay", "flags": build.flags("selfplay"), "exe_sha256": scan.sha256(exe)},
@@ -689,15 +706,15 @@ def start_train(b):
     if not internal or not all(32 < ord(c) < 127 for c in internal):
         raise JobError("表示名は、空白を除く半角の英数字・記号にしてください")
     if t == "plane" and len(internal) > 31:
-        raise JobError("plane の表示名は 31 文字までです")
+        raise JobError(f"{t} の表示名は 31 文字までです")
     out = paths.WEIGHTS / t / (stem + paths.MODEL_EXT[t])
     mid = scan.model_id(t, stem)
     if out.exists():
         raise JobError(f"同じ名前の重みファイルがあります: weights/{t}/{out.name}")
     if meta.model_meta_path(mid).exists():
         raise JobError(f"同じ名前のモデルの記録が残っています: devui/meta/models/{mid}.json")
-    if stem in {n for n in _reserved_names("train")}:
-        raise JobError("同じモデル名の、終わっていない学習があります。「実行中の処理」で破棄してから始めてください(実行中なら、先に止めます)")
+    if mid in _reserved_names("train"):
+        raise JobError("同じ種類・同じモデル名の、終わっていない学習があります。「実行中の処理」で破棄してから始めてください(実行中なら、先に止めます)")
     names = b.get("datasets")
     if names is None and "dataset" in b:   # 1 つだけ選ぶ形だったころの画面からの要求
         names = [b["dataset"]]
@@ -754,6 +771,7 @@ def start_train(b):
         cmd += ["--restart-fir", str(params["restart_fir"]), "--restart-sec", str(params["restart_sec"]),
                 "--trials", str(trials)]
     cmd += ["--progress"]
+    out.parent.mkdir(parents=True, exist_ok=True)   # その種類の 1 つ目のモデルのとき
     d.mkdir(parents=True)
     if len(dsets) > 1:
         try:
@@ -774,31 +792,195 @@ def start_train(b):
     return {"id": jid}
 
 
-@_serialized
-def start_rate(b):
-    new, prev = _model_by_id(b.get("new", "")), _model_by_id(b.get("prev", ""))
-    if new["id"] == prev["id"]:
-        raise JobError("同じモデルどうしは比べられません")
-    threads = _check_threads(b.get("threads"))
-    limit = int(b.get("limit") or 0)
+RATE_TABLE_MEM = 90 * MB   # 強さの計測で読む判定表(weights/endgame/。全スレッドで共有)。勝敗の判定に、いつも読み切りの探索器を使う
+
+
+RATE_MAX_PREV = 2          # 強さの計測で 1 回に選べる、比べる相手の数
+RATE_MAX_PAIRS = 80        # 組を 1 つずつ選ぶとき(対戦結果の表)の、1 回の組の数(Windows のコマンドの長さの上限に収める)
+
+
+def _rate_cond(b):
+    """強さの計測の対局条件。{level, solve_turn, open_moves(定跡の手数), limit} と条件名。範囲は Rating/rate.py と同じ"""
+    try:
+        level, solve = int(b.get("level") or 8), int(b.get("solve_turn") or 35)
+        moves, limit = int(b.get("open_moves") or 4), int(b.get("limit") or 0)
+    except (TypeError, ValueError):
+        raise JobError("対局の条件は整数で指定してください")
+    n = {o["moves"]: o["count"] for o in scan.rate_openings()}.get(moves)
+    if not 2 <= level <= 16 or level % 2:
+        raise JobError("読む手数は 2〜16 の偶数で指定してください")
+    if not 31 <= solve <= 60:
+        raise JobError("全読みを始める手は 31〜60 で指定してください")
+    if n is None:
+        raise JobError("定跡の手数は " + "・".join(map(str, scan.RATE_OPEN_MOVES)) + " 手から選んでください")
+    if limit < 0:
+        raise JobError("limit は 0 以上で指定してください")
+    use = min(limit, n) if limit else n
+    return {"level": level, "solve_turn": solve, "open_moves": moves, "limit": limit}, f"L{level}_S{solve}_open{moves}-{use}"
+
+
+def _rate_pairs(s):
+    """計測の設定から、(対局の条件, 組) の集合。組は向きを問わない。"""
+    prev = s.get("prev") or []
+    ps = s.get("pairs") or [(s.get("new"), p) for p in ([prev] if isinstance(prev, str) else prev)]
+    return {(s.get("rate_condition"), bool(s.get("limit")), frozenset(p)) for p in ps}
+
+
+def _check_rate_overlap(settings):
+    """実行中のレーティング計測に、同じ条件の同じ組があれば止める(1 つの対局の記録に、2 つの計測が書かないように)。
+    違う組なら同時に測れる。登録簿・台帳・履歴の書き込みは、rate.py がロックで順番に行う。"""
+    want = _rate_pairs(settings)
     for d0 in paths.RUNS.iterdir() if paths.RUNS.exists() else []:
         j = meta.read_json(d0 / "job.json") if d0.is_dir() else None
-        if j and j.get("kind") == "rate" and job_state(d0)[0] == "running":
-            raise JobError("レーティング計測はすでに実行中です(Rating/ の記録を同時に書かないため、1 件ずつ)")
-    jid = _new_job_id("rate", new["stem"])
+        if j and j.get("kind") == "rate":
+            same = want & _rate_pairs(j["settings"])
+            if same and job_state(d0)[0] == "running":
+                names = "、".join(sorted(" 対 ".join(sorted(p)) for _, _, p in same))
+                raise JobError(f"次の組は、実行中の計測({j['name']})が同じ条件で対局中です: {names}。その計測が終わってから測るか、この組を外してください")
+
+
+@_serialized
+def start_rate(b):
+    c, cond = _rate_cond(b)
+    rnd = f"random{c['level']}"   # 基準のランダム打ち。モデル一覧には無いので、rate.py に名前のまま渡す
+    model = lambda x: {"id": rnd, "path": rnd} if x == rnd else _model_by_id(x)
+    if "pairs" in b:              # 組を 1 つずつ指定する(対戦結果の表から)
+        ps = b["pairs"]
+        if not isinstance(ps, list) or not all(isinstance(p, list) and len(p) == 2 and all(isinstance(x, str) for x in p) for p in ps):
+            raise JobError("対局する組の指定が正しくありません")
+        if not 1 <= len(ps) <= RATE_MAX_PAIRS:
+            raise JobError(f"対局する組は 1〜{RATE_MAX_PAIRS} 個選んでください")
+        if any(x == y for x, y in ps):
+            raise JobError("同じモデルどうしは比べられません")
+        if len({frozenset(p) for p in ps}) != len(ps):
+            raise JobError("同じ組が 2 回選ばれています")
+        by_id = {x: model(x) for p in ps for x in p}
+        name = "-".join(ps[0])[:80] if len(ps) == 1 else f"{len(ps)}pairs"
+        what = [a for x, y in ps for a in ("--pair", by_id[x]["path"], by_id[y]["path"])]
+        chosen = {"pairs": ps}
+    else:
+        new, prev = _model_by_id(b.get("new", "")), b.get("prev")
+        if not isinstance(prev, list) or not 1 <= len(prev) <= RATE_MAX_PREV:
+            raise JobError(f"比べる相手は 1〜{RATE_MAX_PREV} 個選んでください")
+        prev = [model(x) for x in prev]
+        if len({new["id"], *(p["id"] for p in prev)}) != 1 + len(prev):
+            raise JobError("同じモデルどうしは比べられません")
+        name = new["stem"]
+        what = ["--new", new["path"], "--prev", *(p["path"] for p in prev)]
+        chosen = {"new": new["id"], "prev": [p["id"] for p in prev]}
+    threads = _check_threads(b.get("threads"))
+    settings = {**chosen, "rate_condition": cond, "threads": threads, "limit": c["limit"]}
+    _check_rate_overlap(settings)
+    jid = _new_job_id("rate", name)
     d = paths.RUNS / jid
     d.mkdir(parents=True)
-    cmd = [sys.executable, "-u", str(paths.RATING / "rate.py"), "--new", new["path"], "--prev", prev["path"],
-           "--threads", str(threads)]
-    if limit:
-        cmd += ["--limit", str(limit)]
-    job = {"id": jid, "kind": "rate", "name": new["stem"], "created": meta.now_iso(),
-           "settings": {"new": new["id"], "prev": prev["id"], "threads": threads, "limit": limit},
-           "cmd": cmd, "threads": threads, "mem_estimate": threads * 130 * MB, "outputs": {},
+    cmd = [sys.executable, "-u", str(paths.RATING / "rate.py"), *what,
+           "--threads", str(threads), "--level", str(c["level"]), "--solve-turn", str(c["solve_turn"])]
+    if c["open_moves"] != 4:
+        cmd += ["--open-moves", str(c["open_moves"])]
+    if c["limit"]:
+        cmd += ["--limit", str(c["limit"])]
+    job = {"id": jid, "kind": "rate", "name": name, "created": meta.now_iso(),
+           "settings": settings,
+           "cmd": cmd, "threads": threads, "mem_estimate": _play_mem(threads, True) + RATE_TABLE_MEM, "outputs": {},
            "git": git_commit()}
     meta.write_json(d / "job.json", job)
     _launch(d, job)
     return {"id": jid}
+
+
+def fast_presets():
+    """高速版を作る画面に出す、設定の組と既定。"""
+    return {"presets": fast.PRESETS, "default": fast.DEFAULT, "level": 8}
+
+
+@_serialized
+def make_fast(b):
+    """高速版でないモデルから高速版(weights/fast/<名前>.fast)を作る。長くても数十秒なので、処理の一覧には入れずにその場で作る。
+
+    b: model(元のモデル)、name(ファイル名。省略時は元と同じ)、settings(読み方の設定。省略時は推奨)。
+    """
+    model = _model_by_id(b.get("model", ""))
+    if model["fast"]:
+        raise JobError("高速版からは作れません。元のモデルを選んでください")
+    if model["is_release"]:
+        raise JobError("リリース済みのファイルからは作れません。weights/<種類>/ にあるモデルを選んでください")
+    stem = b.get("name", model["stem"])
+    if not isinstance(stem, str) or not meta.NAME_RE.match(stem):
+        raise JobError("高速版の名前は半角の英数字と _ で、1〜60 文字にしてください")
+    s = b.get("settings")
+    if s is None:
+        s = next(p["settings"] for p in fast.PRESETS if p["key"] == fast.DEFAULT)
+    try:
+        conf = fast.normalize(s, normalize_depth_stages)
+    except fast.FastError as e:
+        raise JobError(str(e))
+    out = paths.WEIGHTS / "fast" / (stem + paths.MODEL_EXT["fast"])
+    mid = scan.model_id("fast", stem)
+    if out.exists() or meta.model_meta_path(mid).exists():
+        raise JobError(f"高速版 {mid} はすでにあります。別の名前にしてください")
+    exe, _ = build.ensure_built("make_fast")
+    out.parent.mkdir(parents=True, exist_ok=True)
+    name = ((model["internal_name"] or model["stem"]) if stem == model["stem"] else stem).replace("#", "_")[:35] + "-fast"
+    kw = {"creationflags": 0x08000000} if os.name == "nt" else {}   # CREATE_NO_WINDOW
+    r = subprocess.run([str(exe), "--base", model["abs_path"], "--base-rel", f"{model['type']}/{Path(model['abs_path']).name}",
+                        "--name", name, "--out", str(out), "--threads", str(min(4, paths.LOGICAL_CORES)), *fast.args(conf)],
+                       cwd=paths.ROOT, stdin=subprocess.DEVNULL, capture_output=True, text=True, encoding="utf-8", errors="replace", **kw)
+    if r.returncode != 0 or not out.exists():
+        raise JobError("高速版を作れませんでした: " + (r.stderr or r.stdout).strip()[-1000:], 500)
+    info = scan.fast_info(out)
+    meta.write_json(meta.model_meta_path(mid), {
+        "id": mid, "type": "fast", "path": f"weights/fast/{out.name}", "sha256": scan.sha256(out), "internal_name": name,
+        "origin": "devui", "created": meta.now_iso(),
+        "fast": {"base": model["id"], "base_sha256": info["base_sha256"], "settings": conf, "program": "devui/cpp/make_fast.cpp",
+                 "git": git_commit(), "build_flags": build.flags("make_fast")}, "manual": {}})
+    return {"id": mid}
+
+
+@_serialized
+def start_speed(b):
+    ids = b.get("models")
+    if not isinstance(ids, list) or not ids or not all(isinstance(x, str) for x in ids) or len(set(ids)) != len(ids):
+        raise JobError("速さを測るモデルを 1 つ以上選んでください")
+    ref = speed.reference()
+    models = [_model_by_id(x) for x in [ref] + [x for x in ids if x != ref]]   # 基準はいつも一緒に測る
+    threads = _check_threads(b.get("threads"))
+    for d0 in paths.RUNS.iterdir() if paths.RUNS.exists() else []:
+        j = meta.read_json(d0 / "job.json") if d0.is_dir() else None
+        if j and j.get("kind") == "speed" and job_state(d0)[0] == "running":
+            raise JobError("速さの計測はすでに実行中です(互いの時間に影響するため、1 件ずつ)")
+    try:
+        speed.ensure_games()
+    except speed.SpeedError as e:
+        raise JobError(str(e))
+    exe, _ = build.ensure_built("speed_bench")
+    names = [m["id"] for m in models if m["id"] != ref] or [ref]
+    jid = _new_job_id("speed", names[0] if len(names) == 1 else f"{len(names)}models")
+    d = paths.RUNS / jid
+    d.mkdir(parents=True)
+    n, _ = speed.games_info()
+    cmd = [str(exe), "--games", str(paths.SPEED_GAMES), "--out", str(d / "speed.csv"), "--threads", str(threads), "--reps", "1"]
+    for m in models:
+        cmd += ["--model", m["id"], m["abs_path"], speed.stages_for(m)]
+    job = {"id": jid, "kind": "speed", "name": "、".join(names), "created": meta.now_iso(),
+           "settings": {"models": [{"id": m["id"], "path": m["path"], "sha256": scan.sha256(m["abs_path"]),
+                                    "depth_stages": speed.stages_for(m)} for m in models],
+                        "reference": ref, "bench_games": n, "threads": threads, "condition": speed.condition()},
+           "cmd": cmd, "threads": threads, "mem_estimate": _play_mem(threads, any(fast.solver_on(m["fast"]) for m in models)), "outputs": {},
+           "build": {"target": "speed_bench", "flags": build.flags("speed_bench"), "exe_sha256": scan.sha256(exe)},
+           "git": git_commit()}
+    meta.write_json(d / "job.json", job)
+    _launch(d, job)
+    return {"id": jid}
+
+
+def _finalize_speed(d, job):
+    s = job["settings"]
+    agg = speed.aggregate(d / "speed.csv", s["reference"])
+    meta.write_json(paths.META_SPEED / f"{job['id']}.json", {
+        "id": job["id"], "measured": meta.now_iso(), "condition": s["condition"], "games": s["bench_games"],
+        "threads": s["threads"], "git": job.get("git"), "build_flags": job["build"]["flags"],
+        "models": {m["id"]: {**agg[m["id"]], "sha256": m["sha256"], "depth_stages": m["depth_stages"]} for m in s["models"]}})
 
 
 # ---------------------------------------------------------------------------
@@ -841,8 +1023,10 @@ def resume_job(jid):
         raise JobError("停止中またはエラー終了の実行だけ再開できます")
     if job.get("discarded"):
         raise JobError("破棄した実行は再開できません")
-    if job["kind"] == "train":
-        raise JobError("学習は再開できません(最初からやり直してください)")
+    if job["kind"] in ("train", "speed"):
+        raise JobError(f"{KIND_LABEL[job['kind']]}は再開できません(最初からやり直してください)")
+    if job["kind"] == "rate":
+        _check_rate_overlap(job["settings"])
     if job["kind"] == "selfplay":
         for p in job["outputs"].values():
             if Path(p).exists():
@@ -904,6 +1088,8 @@ def finalize(d):
         _finalize_selfplay(d, job)
     elif job["kind"] == "train":
         _finalize_train(d, job)
+    elif job["kind"] == "speed":
+        _finalize_speed(d, job)
     job["finalized"] = meta.now_iso()
     meta.write_json(d / "job.json", job)
 
@@ -924,10 +1110,18 @@ def _threads_log(d):
 
 def _finalize_selfplay(d, job):
     s = job["settings"]
+    gen_model = {"id": s["model"], "path": s["model_path"], "sha256": s["model_sha256"]}
+    if s.get("model_base"):
+        gen_model["base"] = s["model_base"]      # 高速版の元のモデル
     game_sec, results = 0.0, {"white": 0, "black": 0, "draw": 0}
+    limits, n_rows = [], 0      # 読み切りの探索器の上限(limit_full)と、それが何局目の記録から後ろのものか(途中で変えて再開することがある)
     with open(d / "games.csv", encoding="utf-8") as f:
         for line in f:
+            if line[:1] == "#" and (lm := re.search(r" limit_full=(\d+)", line)):
+                if not limits or limits[-1]["limit"] != int(lm[1]):
+                    limits.append({"after_games": n_rows, "limit": int(lm[1])})
             if line[:1].isdigit():
+                n_rows += 1
                 head = line.split("|", 1)[0].split(",")
                 game_sec += float(head[2])
                 results[{"1": "white", "2": "black", "0": "draw"}[head[1]]] += 1
@@ -937,9 +1131,10 @@ def _finalize_selfplay(d, job):
          "completed": meta.now_iso(),
          "generator": {
              "program": "devui/cpp/selfplay.cpp",
-             "first_model": {"id": s["model"], "path": s["model_path"], "sha256": s["model_sha256"]},
-             "second_model": {"id": s["model"], "path": s["model_path"], "sha256": s["model_sha256"]},
-             "model_type": s["model_type"],
+             "first_model": gen_model,
+             "second_model": dict(gen_model),
+             "model_type": s["model_type"], **({"model_fast": s["model_fast"]} if s.get("model_fast") else {}),
+             **({"solver_limit_full": limits} if limits else {}),
              "openings": {"file": s["openings"], "count": s["openings_count"]},
              "passes": s["passes"], "depth_stages": s["depth_stages"], "random_pct": s["random_pct"],
              "threads": {"max": s["max_threads"], "schedule_history": job.get("schedule_history", []),

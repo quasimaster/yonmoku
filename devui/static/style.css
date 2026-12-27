@@ -7,10 +7,15 @@
   --grid: #e8e8e4;
   --series-1: #257de0;
   --series-2: #f47230;
+  --series-3: #0b8a6a;
+  --series-4: #e0489a;
+  --series-5: #00b0c8;
   --good: #008a17;
   --warn: #b26b00;
   --bad: #c62828;
   --accent: #257de0;
+  --fast: #6a35b1;
+  --release: #0b6e6e;
 }
 * { box-sizing: border-box; }
 html { scroll-padding-top: calc(var(--hdr-h, 49px) + 8px); }   /* 自動スクロールの先が、上に固定した見出しの下に隠れないように */
@@ -43,6 +48,13 @@ tr.gone td { color: var(--text-secondary); }
 .muted { color: var(--text-secondary); }
 .unknown { color: var(--text-secondary); font-style: italic; }
 .tag { display: inline-block; padding: 0 6px; border-radius: 4px; font-size: 12px; border: 1px solid var(--border); }
+/* 高速版のモデルの印。状態を表す緑・赤・茶や、リンクの青とは別の色にする */
+.tag.fast { background: var(--fast); border-color: var(--fast); color: #fff; font-weight: 600; }
+/* リリース名(公開する名前)。内部の名前と並べたときに見分けやすく、状態の色とは別の色にする */
+.relname { color: var(--release); font-weight: 600; }
+.tag.pub { color: var(--text-secondary); }
+button.small { font-size: 12px; padding: 1px 8px; }
+button.link.small { padding: 0; }
 .st-正常, .st-completed { color: var(--good); border-color: var(--good); }
 .st-空, .st-欠け, .st-行数不一致, .st-error { color: var(--bad); border-color: var(--bad); }
 .st-running { color: var(--accent); border-color: var(--accent); }
@@ -67,6 +79,7 @@ fieldset.plain legend { display: inline; float: left; margin: 4px 8px 4px 0; pad
 .small { font-size: 12px; }
 .dialog { border-color: var(--accent); box-shadow: 0 2px 10px rgba(37,125,224,.15); }
 .dialog h3 { display: flex; align-items: center; justify-content: space-between; }
+.dialog h4 { margin: 12px 0 4px; font-size: 1em; }
 button.close { border: 0; background: none; font-size: 18px; line-height: 1; padding: 2px 8px; color: var(--text-secondary); }
 .row { display: flex; gap: 16px; flex-wrap: wrap; align-items: flex-start; }
 .grow { flex: 1; min-width: min(360px, 100%); }
@@ -141,3 +154,57 @@ dl.kv dd.rich { white-space: normal; }
 /* サーバーが古いときの警告 */
 #stale { background: var(--bad); color: #fff; padding: 10px 16px; font-weight: 600; }
 #stale[hidden] { display: none; }
+/* 速さの比較の棒(表の中) */
+.ratio { display: flex; align-items: center; gap: 8px; min-width: 190px; }
+.rbar { display: inline-block; height: 10px; background: var(--series-1); border-radius: 0 4px 4px 0; }
+td.depth { white-space: normal; min-width: 200px; }
+button.link { border: 0; background: none; padding: 0; color: var(--accent); text-decoration: underline; }
+/* モデル一覧の表示の切り替え(一覧・強さと速さ・対戦結果) */
+.views { display: flex; margin: 0 0 10px; }
+.views button { border-radius: 0; margin-left: -1px; }
+.views button:first-child { border-radius: 6px 0 0 6px; margin-left: 0; }
+.views button:last-child { border-radius: 0 6px 6px 0; }
+.views button[aria-pressed=true] { background: var(--accent); border-color: var(--accent); color: #fff; }
+/* 列の幅を変えられる表(app.js の fitCols)。:where は、固定した見出し(.scroll th など)の指定に勝たないようにするため */
+:where(table.rsz) th { position: relative; }
+.grip { position: absolute; top: 0; right: 0; width: 9px; height: 100%; cursor: col-resize; touch-action: none; border-right: 1px solid var(--border); }
+.grip:hover { border-right: 3px solid var(--accent); }
+body.coldrag, body.coldrag * { cursor: col-resize !important; }
+table.rsz.fixed { table-layout: fixed; }
+table.rsz.fixed th, table.rsz.fixed td { overflow: hidden; text-overflow: ellipsis; }
+table.rsz:not(.fixed) td.what { max-width: 420px; overflow: hidden; text-overflow: ellipsis; }   /* 処理の内容。長い名前で、ほかの列を押し出さない */
+/* 強さと速さの図 */
+.legend.dots i { width: 10px; height: 10px; border-radius: 50%; }
+.legend .rel-note { margin-left: 16px; }
+g.pt { cursor: pointer; outline: none; }
+g.pt.released text { font-weight: 700; }
+g.pt .rel { fill: var(--release); }
+g.pt:not(.released):hover text, g.pt.sel:not(.released) text { font-weight: 600; }
+g.pt.sel circle, g.pt:focus-visible circle { stroke: var(--text-primary); }
+/* 対戦結果の表。モデルの名前の列は、横にスクロールしても残す */
+table.cross { width: auto; }
+table.cross td, table.cross th { border: 1px solid var(--grid); vertical-align: middle; }
+table.cross td { text-align: right; font-variant-numeric: tabular-nums; }
+table.cross th.name { position: sticky; left: 0; z-index: 1; color: var(--text-primary); }
+table.cross th.col { vertical-align: bottom; text-align: center; }
+table.cross .grip:not(:hover) { border-right: 0; }   /* マス目の線があるので、つまみの線は出さない */
+table.cross th.col span:not(.grip) { writing-mode: vertical-rl; transform: rotate(180deg); }
+table.cross td.none { color: var(--text-secondary); text-align: center; }
+/* 未対局のマス。押すと、強さを測る組に選ぶ(td と同じ大きさのボタン) */
+table.cross td:has(> .pk) { padding: 0; height: 1px; }
+.pk { display: block; width: 100%; height: 100%; min-height: 25px; padding: 0 4px; border: 0; border-radius: 0; background: none; color: inherit; }
+.pk:hover { background: #e8f1fc; }
+.pk[aria-pressed=true] { background: var(--accent); color: #fff; font-weight: 700; }
+.pk:focus-visible { outline-offset: -2px; }
+.x-pairs { columns: 340px; }
+table.cross td.self { background: var(--grid); }
+table.cross.dragging { user-select: none; -webkit-user-select: none; }
+/* 高速版を作る欄 */
+.fpre { border: 0; padding: 0; margin: 0 0 8px; }
+.fpre legend { font-weight: 600; padding: 0; }
+.fpre label { display: block; margin: 4px 0; }
+.fopt { margin: 8px 0; }
+.fopt label { margin: 0; }
+.fopt .fbody { margin: 2px 0 0 22px; }
+.fopt .fbody .small { display: block; }
+.fopt input[type=number] { width: 64px; }

@@ -84,6 +84,19 @@ def kill_tree(pid):
     return kill(pid)
 
 
+def cpu_name():
+    """CPU の製品名(速さの計測の条件として記録する)。"""
+    if sys.platform == "win32":
+        import winreg
+        try:
+            with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, r"HARDWARE\DESCRIPTION\System\CentralProcessor\0") as k:
+                return winreg.QueryValueEx(k, "ProcessorNameString")[0].strip()
+        except OSError:
+            pass
+    import platform
+    return platform.processor() or platform.machine()
+
+
 def env():
     from . import jobs   # 循環 import を避ける
     total, avail = memory()

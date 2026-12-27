@@ -21,18 +21,25 @@ if SANDBOX:
     TEACHER_DEFAULT, WEIGHTS, META, RUNS = _sb / "teacher", _sb / "weights", _sb / "meta", _sb / "runs"
     LOCAL_SETTINGS = _sb / "local_settings.json"
 
+RELEASE = WEIGHTS / "release"         # リリースしたモデル(リリース名のコピー)。weights/ の中で git に入れるのはここだけ(devui_lib/release.py)
 META_DATASETS = META / "datasets"
 META_MODELS = META / "models"
+META_SPEED = META / "speed"           # 速さの計測の結果(1 回 = 1 ファイル)
 BIN = DEVUI / "bin"
 CPP = DEVUI / "cpp"
 STATIC = DEVUI / "static"
+SPEED_GAMES = DEVUI / "bench" / "speed_games.txt"   # 速さの計測で読み直す対局(初めて測るときに、自分の教師データから作る。git 管理外)
 CACHE = RUNS / "_cache.json"          # 行数の数え上げ結果(runs/ と一緒に git 管理外)
 CONFIG = DEVUI / "config.json"
+if SANDBOX:                           # 強さの記録と設定は、フォルダに写しがあるときだけ、そちらを使う
+    RATING = _sb / "Rating" if (_sb / "Rating").is_dir() else RATING
+    CONFIG = _sb / "config.json" if (_sb / "config.json").is_file() else CONFIG
 
-MODEL_TYPES = ("plane", "core", "alpha")
-MODEL_EXT = {"plane": ".bin", "core": ".txt", "alpha": ".txt"}
-# リリースしたモデル(weights/release/<種類>/)のうち、自己対戦と強さの計測で使える種類。高速版(fast)はどちらも読めないので入れない
-RELEASE_EXT = {"plane": ".bin", "plane_US_stick": ".stick"}
+MODEL_TYPES = ("plane", "core", "alpha")   # 「モデル開発」で学習できる種類
+MODEL_EXT = {"plane": ".bin", "core": ".txt", "alpha": ".txt", "fast": ".fast"}
+LIST_TYPES = MODEL_TYPES + ("fast",)       # 一覧に出す種類。fast(高速版)は学習ではなく、ほかのモデルから作る
+# リポジトリに入っている、リリース済みのモデル(weights/release/<種類>/)のうち、対局や計測の相手に使える種類
+RELEASE_EXT = {"plane": ".bin", "plane_US_stick": ".stick", "core": ".txt", "alpha": ".txt", "fast": ".fast"}
 
 # 定跡ファイル(unique_openings.txt は _4 と同一内容なので出さない)
 OPENINGS = {
