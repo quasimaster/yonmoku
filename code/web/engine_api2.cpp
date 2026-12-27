@@ -76,6 +76,9 @@ inline int yon_depth_target(int turn, int level);
 // --- plane: main_plane.cpp と同じ評価関数(探索は core と共有)---
 #include "../evaluate_plane.hpp"
 
+// --- plane_US_stick: plane に棒(縦の 4 マス)ごとの点数を足した評価関数(探索は core と共有)---
+#include "../evaluate_stick.hpp"
+
 // --- fast(高速版): plane の評価関数 + 見込みの薄い手を浅く読む枝刈り + 読み切りの探索器 ---
 #include "../fast_model.hpp"
 
@@ -87,23 +90,26 @@ inline int yon_depth_target(int turn, int level);
 #define EMSCRIPTEN_KEEPALIVE
 #endif
 
-// ★core と plane で共有する評価関数。pw == nullptr なら EvalFnCore2 そのもの(値は完全に同一)。
+// ★core・plane・plane_US_stick で共有する評価関数。pw も sw も nullptr なら EvalFnCore2 そのもの(値は完全に同一)。
+//   sw != nullptr なら面 + 棒の評価(EvalFnStick)。
 //   pw != nullptr なら面だけの評価(EvalFnPlane。w / sec は使わない。重み表は葉局面の手番で選ぶ)。
 struct EvalFnCoreOrPlane
 {
 	const EvalWeightsCore2* w;
 	bool sec;
 	const PlaneWeights* pw;
+	const StickWeights* sw;
 
 	int operator()(const BoardInc2 &board, unsigned long long rMe, unsigned long long rYou, unsigned long long hand) const
 	{
+		if (sw) return EvalFnStick{sw}(board, rMe, rYou, hand);
 		if (pw) return EvalFnPlane{pw}(board, rMe, rYou, hand);
 		return EvalFnCore2{w, sec}(board, rMe, rYou, hand);
 	}
 };
 
 using AIAlpha = AIPlayerPVSIncID<EvalFn>;
-using AICore  = AIPlayerPVSIncID2<EvalFnCoreOrPlane>;   // core と plane の両方がこの型を使う
+using AICore  = AIPlayerPVSIncID2<EvalFnCoreOrPlane>;   // core・plane・plane_US_stick がこの型を使う
 using AIFast  = AIPlayerPVSIncID2<EvalFnPlane, true>;   // 高速版
 
 // ===== モデル =====
@@ -115,6 +121,7 @@ static const int ENGINE_ALPHA = 0;   // ai_player_pvs_inc_id  + evaluate_alpha_i
 static const int ENGINE_CORE  = 1;   // ai_player_pvs_inc_id2 + evaluate_core2            (main_core2 相当)
 static const int ENGINE_FAST  = 3;   // plane の重み + 枝刈り(forward_prune.hpp)+ 読み切りの探索器(solver/)。path は設定ファイル(*.fast)
 static const int ENGINE_PLANE = 2;   // ai_player_pvs_inc_id2 + evaluate_plane            (面パターン表だけで評価。path はバイナリ)
+static const int ENGINE_STICK = 4;   // ai_player_pvs_inc_id2 + evaluate_stick            (面 + 棒の点数で評価。path はバイナリ *.stick)
 
 struct ModelDef
 {
@@ -132,14 +139,15 @@ static const ModelDef MODELS[] = {
 	{ ENGINE_PLANE, "Mercury",  "/weights/release/plane/Mercury.bin" },
 	{ ENGINE_PLANE, "Mercury2", "/weights/release/plane/Mercury2.bin" },
 	{ ENGINE_FAST,  "Venus",    "/weights/release/fast/Venus.fast" },
+	{ ENGINE_STICK, "Mercury3", "/weights/release/plane_US_stick/Mercury3.stick" },
 };
 static const int MODEL_NUM     = (int)(sizeof(MODELS) / sizeof(MODELS[0]));
 
 // 強い順に並べたモデルの番号。画面の一覧はこの順に並び、既定は先頭(いちばん強いモデル)。
 //   モデルを足したら、レーティングの計測(Rating/)の順に従って、ここにも入れること。
-//   根拠(2026-12-26 17:01 の計測。8 手読み + 35 手目の全読み、TrueSkill の μ):
-//     Venus 29.19 / Mercury2 27.21 / Mercury 24.82 / core ver1.0 23.81 / ver8.2.5 23.36 / ver7.2 23.18 / ver8.2 23.14 / ver8.1 22.99
-static constexpr int MODEL_BY_STRENGTH[] = { 7, 6, 5, 4, 3, 0, 2, 1 };
+//   根拠(2026-12-27 12:56 の計測。8 手読み(Venus は +2 手)+ 35 手目の全読み、TrueSkill の μ):
+//     Mercury3 28.60 / Venus 28.26 / Mercury2 26.31 / Mercury 23.87 / core ver1.0 23.12 / ver8.2.5 22.70 / ver7.2 22.53 / ver8.2 22.52 / ver8.1 22.37
+static constexpr int MODEL_BY_STRENGTH[] = { 8, 7, 6, 5, 4, 3, 0, 2, 1 };
 static constexpr bool model_order_ok()   // すべてのモデルがちょうど 1 回ずつ入っているか
 {
 	if (sizeof(MODEL_BY_STRENGTH) / sizeof(int) != sizeof(MODELS) / sizeof(MODELS[0])) return false;
@@ -150,7 +158,7 @@ static constexpr bool model_order_ok()   // すべてのモデルがちょうど
 static_assert(model_order_ok(), "MODEL_BY_STRENGTH must list every model exactly once");
 static const int MODEL_DEFAULT = MODEL_BY_STRENGTH[0];
 
-static const char* ENGINE_NAME[4] = { "alpha", "core", "plane", "fast" };
+static const char* ENGINE_NAME[5] = { "alpha", "core", "plane", "fast", "plane_US_stick" };
 
 // ===== 難易度プロファイル(スケジュールの出発点として残す)=====
 // 値は「読み手数 N」。内部の探索深さは d = N - 1。N は必ず偶数(評価関数の偶数手読み前提)。
@@ -231,9 +239,9 @@ static const EvalWeightsCore2* model_weights(int i)
 	if (i < 0 || i >= MODEL_NUM) return nullptr;
 	if (g_w_state[i] == 0)
 	{
-		if (MODELS[i].path == nullptr || MODELS[i].engine == ENGINE_PLANE || MODELS[i].engine == ENGINE_FAST)
+		if (MODELS[i].path == nullptr || MODELS[i].engine == ENGINE_PLANE || MODELS[i].engine == ENGINE_FAST || MODELS[i].engine == ENGINE_STICK)
 		{
-			// plane の path は面の重み(バイナリ)なのでここでは読まない。既存の重みは組み込み既定値を入れておく
+			// plane・plane_US_stick の path は面の重み(バイナリ)なのでここでは読まない。既存の重みは組み込み既定値を入れておく
 			// (面だけの評価では参照されない。turn >= 60 の最終盤評価は重みに依存しない)。
 			g_w[i] = EvalWeightsCore2::builtin();
 			g_w_state[i] = 1;
@@ -295,10 +303,29 @@ static const FastSlot* fast_slot(int i)
 	return g_fm_state[i] == 1 ? &g_fm[i] : nullptr;
 }
 
-// core / plane の評価関数(AICore に入れる)。plane なら面の重みを付ける。
+// 面 + 棒の重み(plane_US_stick のモデルだけ)。読み込みは最初に必要になったときの 1 回だけ。
+static StickWeights  g_sw[MODEL_NUM];
+static unsigned char g_sw_state[MODEL_NUM];   // 0 = 未試行 / 1 = 読めた / 2 = 読めなかった
+
+static const StickWeights* stick_weights(int i)
+{
+	if (i < 0 || i >= MODEL_NUM || MODELS[i].engine != ENGINE_STICK) return nullptr;
+	if (g_sw_state[i] == 0)
+	{
+		// native 検証用のパスは plane_weights と同じ
+		bool ok = false;
+		static const char* prefix[] = { "/", "", "../", "../../" };
+		string err;
+		for (int k = 0; k < 4 && !ok; k++) ok = g_sw[i].load(string(prefix[k]) + (MODELS[i].path + 1), &err);
+		g_sw_state[i] = ok ? 1 : 2;
+	}
+	return g_sw_state[i] == 1 ? &g_sw[i] : nullptr;
+}
+
+// core / plane / plane_US_stick の評価関数(AICore に入れる)。plane なら面の重み、plane_US_stick なら面 + 棒の重みを付ける。
 static inline EvalFnCoreOrPlane core_eval(int i, bool sec)
 {
-	return EvalFnCoreOrPlane{model_weights(i), sec, plane_weights(i)};
+	return EvalFnCoreOrPlane{model_weights(i), sec, plane_weights(i), stick_weights(i)};
 }
 
 // alpha の評価関数に渡す重み。★model 0 は組み込み既定値そのものを使う(公開版と完全同一)
@@ -317,6 +344,11 @@ static inline const char* model_weights_name(int i)
 		const PlaneWeights* pw = plane_weights(i);
 		return (pw && !pw->name.empty()) ? pw->name.c_str() : MODELS[i].label;
 	}
+	if (MODELS[i].engine == ENGINE_STICK)
+	{
+		const StickWeights* sw = stick_weights(i);
+		return (sw && !sw->name.empty()) ? sw->name.c_str() : MODELS[i].label;
+	}
 	if (MODELS[i].engine == ENGINE_FAST)
 	{
 		const FastSlot* f = fast_slot(i);
@@ -332,6 +364,7 @@ static inline bool model_ok(int i)
 	if (i < 0 || i >= MODEL_NUM) return false;
 	if (MODELS[i].engine == ENGINE_PLANE) return plane_weights(i) != nullptr;
 	if (MODELS[i].engine == ENGINE_FAST)  return fast_slot(i) != nullptr;
+	if (MODELS[i].engine == ENGINE_STICK) return stick_weights(i) != nullptr;
 	return MODELS[i].engine == ENGINE_ALPHA ? alpha_weights(i) != nullptr
 	                                        : model_weights(i) != nullptr;
 }
@@ -493,7 +526,7 @@ static void ensure_ai()
 		g_core->set_game(g_dummy);
 		g_core->level = sched_head_ply();
 		g_core->set_random(0);
-		g_core->evaluate_func = core_eval(g_model, g_human_is_white);   // ★core ⇔ plane の切り替えもここで反映される
+		g_core->evaluate_func = core_eval(g_model, g_human_is_white);   // ★core ⇔ plane ⇔ plane_US_stick の切り替えもここで反映される
 	}
 	else if (g_fast)
 	{
@@ -1355,7 +1388,7 @@ EMSCRIPTEN_KEEPALIVE int yon_profile_turn(int bucket)
 // --- モデルの問い合わせ ---
 EMSCRIPTEN_KEEPALIVE int yon_model_num(void)     { return MODEL_NUM; }
 EMSCRIPTEN_KEEPALIVE int yon_model_current(void) { return g_model; }
-EMSCRIPTEN_KEEPALIVE const char* yon_model_name(int i)   // 探索エンジン名 "alpha" / "core" / "plane" / "fast"
+EMSCRIPTEN_KEEPALIVE const char* yon_model_name(int i)   // 探索エンジン名 "alpha" / "core" / "plane" / "fast" / "plane_US_stick"
 {
 	if (i < 0 || i >= MODEL_NUM) return "";
 	return ENGINE_NAME[MODELS[i].engine];

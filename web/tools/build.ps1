@@ -63,6 +63,8 @@ $flags = @(
     # ★面パターン表の重み (バイナリ)  公開するモデルのファイルだけを埋め込む
     "--embed-file", "weights/release/plane/Mercury.bin@/weights/release/plane/Mercury.bin",
     "--embed-file", "weights/release/plane/Mercury2.bin@/weights/release/plane/Mercury2.bin",
+    # ★面 + 棒の点数の重み (バイナリ)
+    "--embed-file", "weights/release/plane_US_stick/Mercury3.stick@/weights/release/plane_US_stick/Mercury3.stick",
     # ★高速版  設定 (.fast) と 同梱の重み (.bin) の 2 つで 1 モデル
     "--embed-file", "weights/release/fast/Venus.fast@/weights/release/fast/Venus.fast",
     "--embed-file", "weights/release/fast/Venus.bin@/weights/release/fast/Venus.bin",

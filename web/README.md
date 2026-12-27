@@ -17,7 +17,8 @@ Three.js の 3D UI から対局できるようにしたもの。**サーバ不�
   | `alpha` | ver7.2(重みが組み込み) / ver8.1 / ver8.2 / ver8.2.5 | `main_alpha_pvs_eval_inc_tbl_id_w` 相当 |
   | `core` | ver1.0 | `main_core2` 相当 |
   | `plane` | Mercury / Mercury2 | `core` と同じ探索。評価は鉛直 10 面の面パターン表だけ |
-  | `fast` | Venus(**既定**) | 高速版。Mercury2 と同じ重みで、見込みの薄い手を浅く読み(`code/forward_prune.hpp`)、27 手目からは読み切りの探索器(`code/solver/`)で勝敗を決める |
+  | `plane_US_stick` | Mercury3(**既定**) | `core` と同じ探索。評価は面パターン表に、棒(縦に積む 4 マス)ごとの点数を足したもの(`code/evaluate_stick.hpp`) |
+  | `fast` | Venus | 高速版。Mercury2 と同じ重みで、見込みの薄い手を浅く読み(`code/forward_prune.hpp`)、27 手目からは読み切りの探索器(`code/solver/`)で勝敗を決める |
 
   `fast` は、枝刈りで軽くなる分だけ、表の読み手数より深く読む(Venus は +2 手。強さの計測と同じ設定)。画面の「次は n 手目 / N 手読み」には実際に読む手数が出る。
   読み切りの探索器は、最終盤の判定表を読み終えてから使う(作業用のメモリが足りないときは使わない)。表を読んだ後のエンジンのメモリは約 440 MB。
@@ -30,6 +31,7 @@ Three.js の 3D UI から対局できるようにしたもの。**サーバ不�
 
   重みを足すときは `weights/alpha/` などに置き、`code/web/engine_api2.cpp` の `MODELS[]` の末尾に 1 行足し、`MODEL_BY_STRENGTH` の強さの順の位置に番号を入れて再ビルドする。
   `plane` の重みはバイナリで、公開するファイル(`weights/release/plane/*.bin`)だけを `web/tools/build.ps1` の `--embed-file` に 1 行ずつ足す。
+  `plane_US_stick` もバイナリで、`weights/release/plane_US_stick/*.stick` を同じように足す。
   `fast` は設定(`weights/release/fast/*.fast`)と同梱の重み(`.bin`)の 2 つを足す。
 - **評価値**は画面上部に大きく出る(将棋中継の評価値表示と同じ読み方。黒視点)。
 - **読み手数**: 「n 手目以降 N 手読み」を最大 8 行まで自由に指定できる。N は 2〜30 の偶数のみ
