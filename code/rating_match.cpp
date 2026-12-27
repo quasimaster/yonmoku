@@ -12,7 +12,7 @@
 //      34 手打った時点で空きは 30 マス。深さ 33 なら探索の末端はすべて決着局面になり、評価関数は呼ばれない
 //      (勝ち = INF - turn / ±EG_WIN、満局 = 0)。したがって判定は両モデルの評価関数に依存しない。
 //    - 評価関数: 常に plane 対戦用の探索部(ai_player_pvs_inc_id2.hpp)を使う。
-//      plane の重み(*.bin)は EvalFnPlane、それ以外(weights/alpha, weights/core)は EvalFnCore3(main_core3 と同じ)。
+//      plane の重み(*.bin)は EvalFnPlane、plane_US_stick の重み(*.stick)は EvalFnStick、それ以外(weights/alpha, weights/core)は EvalFnCore3(main_core3 と同じ)。
 //      ランダム打ち(random8)は rate.py が weights/plane/ver0_0_zero.bin(重みが全部 0)を渡す。
 //    - 乱数: 1 局ごとに (定跡番号, 先後) からシードを決める。AI も 1 局ごとに作り直す(置換表も新規)。
 //      このため各局の結果はスレッド数や再開の有無に依存しない。
@@ -24,7 +24,7 @@
 //    rating_match --pair <A> <B> <結果.csv> [--pair ...] [--threads N] ...
 //      --pair     : 1 組分の指定。複数書くと、書いた順に全組の局を 1 つの列に並べ、空いたスレッドが先頭から打つ。
 //                   前の組の長い局が残っていても、ほかのスレッドは次の組へ進む(組の終わりを待たない)
-//      <A> <B>    : 重みファイル(weights/plane/*.bin, weights/core/*.txt, weights/alpha/*.txt)
+//      <A> <B>    : 重みファイル(weights/plane/*.bin, weights/release/plane_US_stick/*.stick, weights/core/*.txt, weights/alpha/*.txt)
 //      --threads  : 並列数(省略時 1)
 //      --level    : SOLVE_TURN 手目より前の読み手数(省略時 8)
 //      --limit    : 先頭 K 個の初期局面だけ使う(試運転用。条件に含まれるので本番の CSV とは混ざらない)
@@ -44,7 +44,7 @@
 //      sec / nodes : その局にかかった時間 / 探索ノード数(-DBENCH のときだけ数える)
 //
 //  ビルド(rate.py が自動で行う):
-//    g++ -std=c++17 -O2 -DBENCH -static code/rating_match.cpp -o Rating/bin/rating_match.exe
+//    g++ -std=c++17 -O2 -march=native -DBENCH -static code/rating_match.cpp -o Rating/bin/rating_match.exe
 // =============================================================================
 #ifndef USE_ASSERT
 #define NDEBUG
@@ -86,7 +86,7 @@ static bool g_verify = false;
 #include "tt2.hpp"
 #include "board_inc2.hpp"
 #include "ai_player_pvs_inc_id2.hpp"
-#include "evaluate_plane.hpp"
+#include "evaluate_stick.hpp"
 #include <cerrno>
 #include <thread>
 #include <mutex>
@@ -102,12 +102,14 @@ static_assert(SOLVE_DEPTH >= BOARD_SIZE - SOLVE_TURN, "SOLVE_DEPTH must cover al
 struct EvalFnRating
 {
 	const PlaneWeights* pw;      // plane のモデルなら非 nullptr
-	const EvalWeightsCore2* w;   // plane でないモデルの重み
+	const StickWeights* sw;      // plane_US_stick のモデルなら非 nullptr
+	const EvalWeightsCore2* w;   // どちらでもないモデルの重み
 	bool sec;                    // この AI が後手か
 
 	int operator()(const BoardInc2 &board, unsigned long long rMe, unsigned long long rYou, unsigned long long hand) const
 	{
 		if (pw) return EvalFnPlane{pw}(board, rMe, rYou, hand);
+		if (sw) return EvalFnStick{sw}(board, rMe, rYou, hand);
 		return EvalFnCore3{w, sec}(board, rMe, rYou, hand);
 	}
 };
@@ -187,13 +189,15 @@ static vector<vector<pair<int, int> > > load_openings(const string& rel_path)
 struct Model
 {
 	string spec;                          // 引数で渡されたパス
-	const EvalWeightsCore2* w2 = nullptr; // plane でないモデルの重み
+	const EvalWeightsCore2* w2 = nullptr; // plane でも plane_US_stick でもないモデルの重み
 	const PlaneWeights* pw = nullptr;     // plane のモデルなら非 nullptr
+	const StickWeights* sw = nullptr;     // plane_US_stick のモデルなら非 nullptr
 	EvalWeightsCore2 slot2;
 	PlaneWeights plane;
+	StickWeights stick;
 
-	const string& name() const { return pw ? pw->name : w2->base.name; }
-	const char* kind() const { return pw ? "plane" : "core3"; }
+	const string& name() const { return pw ? pw->name : sw ? sw->name : w2->base.name; }
+	const char* kind() const { return pw ? "plane" : sw ? "stick" : "core3"; }
 };
 
 // ファイルの先頭が "YONPLANE" なら plane の重み
@@ -215,8 +219,9 @@ static void prepare(const string& spec, Model& m)
 	fclose(fp);
 	string err;
 	bool ok;
-	if(is_plane_file(spec)) { ok = m.plane.load(spec, &err); m.pw = &m.plane; }
-	else                    { ok = m.slot2.load(spec, &err); m.w2 = &m.slot2; }
+	if(is_plane_file(spec))              { ok = m.plane.load(spec, &err); m.pw = &m.plane; }
+	else if(StickWeights::is_file(spec)) { ok = m.stick.load(spec, &err); m.sw = &m.stick; }
+	else                                 { ok = m.slot2.load(spec, &err); m.w2 = &m.slot2; }
 	if(!ok) { cerr << "weights error: " << err << endl; exit(1); }
 }
 
@@ -266,8 +271,8 @@ static GameResult play_one(const Model& A, const Model& B, int level, int openin
 #endif
 	const auto st = chrono::steady_clock::now();
 
-	AI2 p1(level, EvalFnRating{white.pw, white.w2, false});
-	AI2 p2(level, EvalFnRating{black.pw, black.w2, true });
+	AI2 p1(level, EvalFnRating{white.pw, white.sw, white.w2, false});
+	AI2 p2(level, EvalFnRating{black.pw, black.sw, black.w2, true });
 	p1.set_random(0);
 	p2.set_random(0);
 	Game game(&p1, &p2, false, book);

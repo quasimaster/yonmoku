@@ -4,8 +4,9 @@
 //  code/main_plane.cpp と code/main_core3.cpp の main 後半にあった自己対戦部を移し、1 本で plane と core / alpha を扱う。
 //  1 局の作り方(AI の作り方・set_random・定跡・Game・出力する値と書式)は移す前と同じ。探索・評価は同じヘッダをそのまま使う。
 //    .bin(weights/plane/)         : EvalFnPlane  (main_plane と同じ)
+//    .stick(weights/release/plane_US_stick/) : EvalFnStick(plane に、棒ごとの点数を足したもの)
 //    .txt(weights/core, alpha)    : EvalFnCore3  (main_core3 と同じ。version 1 / 2 のどちらも読める)
-//  評価関数の型ごとに対局の繰り返しをテンプレートで 2 通り作り、起動時に選ぶ(評価のたびの分岐はない)。
+//  評価関数の型ごとに対局の繰り返しをテンプレートで 3 通り作り、起動時に選ぶ(評価のたびの分岐はない)。
 //
 //  移す前との違い(どれも 1 局の中身には関係しない):
 //    - 試合数は「定跡数 × 巡回数(全スレッドの合計)」。試合 g(0 始まり)の定跡は openings[g % 定跡数]。
@@ -19,7 +20,7 @@
 //  したがって 1 スレッドなら移す前のプログラムを 1 スレッドで動かした結果とバイト単位で一致する。
 //
 //  使い方:
-//    selfplay --model <weights/...bin|txt> --openings <unique_openings_N.txt> --passes <巡回数>
+//    selfplay --model <weights/...bin|stick|txt> --openings <unique_openings_N.txt> --passes <巡回数>
 //             --depth-stages 1:7,27:15,29:33 --random <0〜100>
 //             --run-dir <devui/runs/ID> --max-threads <1〜論理コア数>
 //             --out-record <path> --out-first <path> --out-second <path>
@@ -61,7 +62,7 @@
 #include "../../code/tt2.hpp"
 #include "../../code/board_inc2.hpp"
 #include "../../code/ai_player_pvs_inc_id2.hpp"
-#include "../../code/evaluate_plane.hpp"         // EvalFnPlane(+ EvalFnCore3)
+#include "../../code/evaluate_stick.hpp"         // EvalFnStick(+ EvalFnPlane、EvalFnCore3)
 
 #include "thread_gate.hpp"
 
@@ -148,7 +149,7 @@ struct Config
 };
 
 static const char* USAGE =
-	"usage: selfplay --model <weights/...bin|txt> --openings <unique_openings_N.txt> --passes <n>\n"
+	"usage: selfplay --model <weights/...bin|stick|txt> --openings <unique_openings_N.txt> --passes <n>\n"
 	"                --depth-stages <1:7,27:15,29:33> --random <0-100> --run-dir <dir> --max-threads <n>\n"
 	"                --out-record <path> --out-first <path> --out-second <path>\n"
 	"                [--endgame-tables <dir>]   (省略時 weights/endgame)\n";
@@ -538,6 +539,14 @@ int main(int argc, char** argv)
 		cout << "plane weights: " << pw.name << (pw.all_zero() ? " (all 0)" : "") << endl;
 		using AIP = AIPlayerPVSIncID2<EvalFnPlane>;
 		return run<AIP>(cfg, openings, [](bool) { return EvalFnPlane{&pw}; });
+	}
+	if(fs::path(cfg.model).extension() == ".stick")
+	{
+		static StickWeights sw;
+		string err;
+		if(!sw.load(cfg.model, &err)) { cerr << "stick weights error: " << err << endl; return 1; }
+		cout << "stick weights: " << sw.name << endl;
+		return run<AIPlayerPVSIncID2<EvalFnStick> >(cfg, openings, [](bool) { return EvalFnStick{&sw}; });
 	}
 	static EvalWeightsCore2 w;
 	string err;

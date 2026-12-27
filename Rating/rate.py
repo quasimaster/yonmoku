@@ -29,7 +29,7 @@ RATING_DIR = Path(__file__).resolve().parent
 ROOT = RATING_DIR.parent
 EXE = RATING_DIR / "bin" / ("rating_match.exe" if os.name == "nt" else "rating_match")
 SRC = ROOT / "code" / "rating_match.cpp"
-BUILD_CMD = ["g++", "-std=c++17", "-O2", "-DBENCH", "-static", str(SRC), "-o", str(EXE)]
+BUILD_CMD = ["g++", "-std=c++17", "-O2", "-march=native", "-DBENCH", "-static", str(SRC), "-o", str(EXE)]
 
 # 対局条件(rating_match の既定値と一致させる。変えると別の条件として別フォルダに記録される)
 LEVEL = 8            # 34 手目までの読み手数

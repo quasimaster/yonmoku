@@ -31,6 +31,8 @@ CONFIG = DEVUI / "config.json"
 
 MODEL_TYPES = ("plane", "core", "alpha")
 MODEL_EXT = {"plane": ".bin", "core": ".txt", "alpha": ".txt"}
+# リリースしたモデル(weights/release/<種類>/)のうち、自己対戦と強さの計測で使える種類。高速版(fast)はどちらも読めないので入れない
+RELEASE_EXT = {"plane": ".bin", "plane_US_stick": ".stick"}
 
 # 定跡ファイル(unique_openings.txt は _4 と同一内容なので出さない)
 OPENINGS = {

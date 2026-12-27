@@ -424,8 +424,8 @@ async function pageModels() {
   if (!live()) return;
   main.innerHTML = `<h2>モデル一覧</h2><p class="lead">学習済みのモデル(評価関数の重みファイル)と、その強さの一覧です。行を選ぶと詳細が下に出ます。</p>
     <div class="card"><label>強さを測った対局の条件 <select id="cond"></select></label>
-    <details class="help"><summary>表の見方</summary><dl class="kv"><dt>名前</dt><dd>「種類-ファイル名」です(plane-ver0_1 は weights/plane/ver0_1.bin)</dd>
-      <dt>種類</dt><dd>${Object.entries(TYPE_INFO).map(([k, t]) => `${k} = ${t.desc}`).join("\n")}</dd>
+    <details class="help"><summary>表の見方</summary><dl class="kv"><dt>名前</dt><dd>「種類-ファイル名」です(plane-ver0_1 は weights/plane/ver0_1.bin)。release- で始まるものは、リリースしたモデルです(release-plane-Mercury は weights/release/plane/Mercury.bin)</dd>
+      <dt>種類</dt><dd>${Object.entries(TYPE_INFO).map(([k, t]) => `${k} = ${t.desc}`).join("\n")}\nplane_US_stick = plane に、棒(縦に積む 4 マス)ごとの点数を足したもの(この画面では学習できません)</dd>
       <dt>強さ μ</dt><dd>対局の勝敗から計算した強さ(TrueSkill)。大きいほど強い</dd><dt>誤差 σ</dt><dd>強さの推定の不確かさ。対局を重ねるほど小さくなる</dd>
       <dt>控えめな強さ μ−3σ</dt><dd>誤差を差し引いた強さ。順位はこの値の大きい順です</dd><dt>Elo</dt><dd>別の方法で計算した参考値。random8 を 0 とする</dd>
       <dt>random8</dt><dd>比較の基準にする相手。8 手先まで読むが、勝ち負けが見えなければランダムに指す。モデル一覧には出ませんが順位には数えるので、順位の番号が飛ぶことがあります</dd>
