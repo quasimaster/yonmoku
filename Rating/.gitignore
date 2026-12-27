@@ -7,4 +7,6 @@ games/
 models.csv
 matches.csv
 ratings_history.csv
-ratings_latest.md
+ratings_latest*.md
+locks/
+models.csv.tmp

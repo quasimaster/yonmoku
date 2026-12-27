@@ -10,6 +10,7 @@
 import argparse
 import hashlib
 import json
+import re
 import sys
 import threading
 import traceback
@@ -20,7 +21,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlparse
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from devui_lib import jobs, meta, paths, power, scan, settings, sysinfo  # noqa: E402
+from devui_lib import jobs, meta, paths, power, release, rename, scan, settings, speed, sysinfo  # noqa: E402
 
 HOST = "127.0.0.1"
 DEFAULT_PORT = 8765
@@ -54,9 +55,14 @@ class ApiError(Exception):
 def models_with_rating_id():
     ms = scan.models()
     reg = scan.ratings()["registry"]
-    by_path = {r["path"]: rid for rid, r in reg.items()}
+    # random8・random10 …(基準のランダム打ち)は plane-ver0_0_zero と同じファイルを使うので、対応付けから除く
+    by_path = {r["path"]: rid for rid, r in reg.items() if not re.fullmatch(r"random\d+", rid)}
+    rel = release.status()
+    public = release.public_in_place()
     for m in ms:
         m["rating_id"] = by_path.get(m["path"], m["id"])
+        m["release"] = rel.get(m["id"])                # リリース済みなら、その記録(リリース名など)
+        m["public_in_place"] = m["path"] in public     # リリース制より前から、内部の名前のまま git に入っている
     return ms
 
 
@@ -77,6 +83,10 @@ def route(method, path, query, body):
             return models_with_rating_id()
         if p == ["ratings"]:
             return scan.ratings()
+        if p == ["speed"]:
+            return speed.results({m["id"]: scan.sha256(m["abs_path"]) for m in scan.models()})
+        if p == ["fast", "presets"]:
+            return jobs.fast_presets()
         if p == ["train", "defaults"]:
             return jobs.train_defaults()
         if p == ["openings"]:
@@ -90,14 +100,26 @@ def route(method, path, query, body):
         if p == ["estimate", "selfplay"]:
             return jobs.selfplay_estimate(q)
     if method == "POST":
-        if p in (["selfplay"], ["train"], ["rate"]) and code_stale():
+        if p in (["selfplay"], ["train"], ["rate"], ["speed"], ["fast"], ["release"], ["release", "rename"], ["release", "cancel"], ["models", "rename"]) and code_stale():
             raise ApiError(STALE_MSG, 409)
+        if p == ["release"]:
+            return release.make(body)
+        if p == ["release", "rename"]:
+            return release.rename(body)
+        if p == ["release", "cancel"]:
+            return release.cancel(body)
+        if p == ["models", "rename"]:
+            return rename.rename(body)
         if p == ["selfplay"]:
             return jobs.start_selfplay(body)
         if p == ["train"]:
             return jobs.start_train(body)
         if p == ["rate"]:
             return jobs.start_rate(body)
+        if p == ["speed"]:
+            return jobs.start_speed(body)
+        if p == ["fast"]:
+            return jobs.make_fast(body)
         if p == ["check"]:
             return jobs.precheck(body)
         if p == ["settings", "pick-folder"]:
@@ -175,7 +197,7 @@ class Handler(BaseHTTPRequestHandler):
         try:
             res = route(method, u.path, parse_qs(u.query), body)
             self._send(HTTPStatus.OK, res)
-        except (ApiError, jobs.JobError, settings.SettingsError, power.PowerError) as e:
+        except (ApiError, jobs.JobError, settings.SettingsError, release.ReleaseError, rename.RenameError, power.PowerError) as e:
             self._send(getattr(e, "status", 400), {"error": str(e)})
         except Exception as e:   # 予期しない失敗は理由を画面に出す
             traceback.print_exc()
@@ -210,7 +232,7 @@ def main():
     ap.add_argument("--port", type=int, default=DEFAULT_PORT)
     ap.add_argument("--no-browser", action="store_true", help="ブラウザを自動で開かない")
     args = ap.parse_args()
-    for d in (paths.RUNS, paths.META_DATASETS, paths.META_MODELS, paths.BIN):
+    for d in (paths.RUNS, paths.META_DATASETS, paths.META_MODELS, paths.META_SPEED, paths.BIN):
         d.mkdir(parents=True, exist_ok=True)
     jobs.startup()
     srv = ThreadingHTTPServer((HOST, args.port), Handler)

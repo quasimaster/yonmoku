@@ -1,0 +1,18 @@
+# devui で学習・作成したモデルの重みは git に入れない。
+# 公開したいモデルは、devui のモデル一覧で「リリース」すると weights/release/ にコピーが作られ、それだけが git に入る
+/plane/*
+/core/*
+/alpha/*
+/fast/*
+!/*/README.md
+
+# 初めから公開しているもの(Web 版の alpha / core、強さの計測の基準 random8)
+!/alpha/ver7_2.txt
+!/alpha/ver8_1.txt
+!/alpha/ver8_2.txt
+!/alpha/ver8_2_5.txt
+!/core/ver1_0_core.txt
+!/plane/ver0_0_zero.bin
+
+# 書き込み途中の一時ファイル
+.tmp_*

@@ -6,7 +6,8 @@
 //    .bin(weights/plane/)         : EvalFnPlane  (main_plane と同じ)
 //    .stick(weights/release/plane_US_stick/) : EvalFnStick(plane に、棒ごとの点数を足したもの)
 //    .txt(weights/core, alpha)    : EvalFnCore3  (main_core3 と同じ。version 1 / 2 のどちらも読める)
-//  評価関数の型ごとに対局の繰り返しをテンプレートで 3 通り作り、起動時に選ぶ(評価のたびの分岐はない)。
+//    .fast(weights/fast/)         : 高速版。元のモデル(plane / core / alpha)の重み + 見込みの薄い手を浅く読む枝刈り(code/fast_model.hpp、forward_prune.hpp)
+//  評価関数の型ごとに対局の繰り返しをテンプレートで作り、起動時に選ぶ(評価のたびの分岐はない)。
 //
 //  移す前との違い(どれも 1 局の中身には関係しない):
 //    - 試合数は「定跡数 × 巡回数(全スレッドの合計)」。試合 g(0 始まり)の定跡は openings[g % 定跡数]。
@@ -20,7 +21,7 @@
 //  したがって 1 スレッドなら移す前のプログラムを 1 スレッドで動かした結果とバイト単位で一致する。
 //
 //  使い方:
-//    selfplay --model <weights/...bin|stick|txt> --openings <unique_openings_N.txt> --passes <巡回数>
+//    selfplay --model <weights/...bin|stick|txt|fast> --openings <unique_openings_N.txt> --passes <巡回数>
 //             --depth-stages 1:7,27:15,29:33 --random <0〜100>
 //             --run-dir <devui/runs/ID> --max-threads <1〜論理コア数>
 //             --out-record <path> --out-first <path> --out-second <path>
@@ -51,6 +52,14 @@
 #ifndef USE_ENDGAME_TABLE
 #define USE_ENDGAME_TABLE 1
 #endif
+// 読み切りの探索器(code/solver/solver.hpp)。高速版の設定ファイルに solver の行があるモデルだけが使う。AVX2 が要る
+#ifndef USE_SOLVER
+#if defined(__AVX2__) && defined(__FMA__)
+#define USE_SOLVER 1
+#else
+#define USE_SOLVER 0
+#endif
+#endif
 
 #include <algorithm>
 #include "../../code/common.hpp"
@@ -63,6 +72,7 @@
 #include "../../code/board_inc2.hpp"
 #include "../../code/ai_player_pvs_inc_id2.hpp"
 #include "../../code/evaluate_stick.hpp"         // EvalFnStick(+ EvalFnPlane、EvalFnCore3)
+#include "../../code/fast_model.hpp"             // 高速版モデル(.fast)
 
 #include "thread_gate.hpp"
 
@@ -143,16 +153,38 @@ struct Config
 {
 	string model, openings, run_dir, out_record, out_first, out_second, depth_str;
 	string endgame_tables = "weights/endgame";   // 判定表のフォルダ(UI はリポジトリの直下で起動する)
+	string model_note;                           // games.csv のヘッダのモデルの行に足す文字(高速版の設定。ほかのモデルでは空)
+	const ForwardPrune* prune = nullptr;         // 高速版の枝刈りの設定(ほかのモデルでは nullptr)
+	const SolverSetting* solver = nullptr;       // 読み切りの探索器の設定(設定ファイルに solver の行が無ければ nullptr = 使わない)
 	long long passes = 0;
 	int random = -1;
 	int max_threads = 0;
 };
 
 static const char* USAGE =
-	"usage: selfplay --model <weights/...bin|stick|txt> --openings <unique_openings_N.txt> --passes <n>\n"
+	"usage: selfplay --model <weights/...bin|stick|txt|fast> --openings <unique_openings_N.txt> --passes <n>\n"
 	"                --depth-stages <1:7,27:15,29:33> --random <0-100> --run-dir <dir> --max-threads <n>\n"
 	"                --out-record <path> --out-first <path> --out-second <path>\n"
 	"                [--endgame-tables <dir>]   (省略時 weights/endgame)\n";
+
+#if USE_SOLVER
+// 全読みにする手番で、読み切りの探索器が読んでよい局面の数。既定の 1 億では足りない局面がごくまれにあり、足りないと 1 手に何時間もかかる読みに戻るので、大きくする。
+// そのとき足りなかった 10 局は、どれも 5.3 億までで決まった
+static const unsigned long long SELFPLAY_LIMIT_FULL = 2000000000ull;
+#endif
+static const string LIMIT_KEY = " limit_full=", LIMIT_MARK = "# limit_full=";
+// 見出しの行から limit_full の値を抜き出し、行からは値を除く。無ければ空
+static string take_limit(string& line)
+{
+	const size_t p = line.find(LIMIT_KEY);
+	if(p == string::npos) return "";
+	const size_t b = p + LIMIT_KEY.size();
+	size_t e = b;
+	while(e < line.size() && isdigit((unsigned char)line[e])) e++;
+	const string v = line.substr(b, e - b);
+	line.erase(b, e - b);
+	return v;
+}
 
 // 1 局分の記録(games.csv の 1 行)
 struct GameRow
@@ -197,7 +229,7 @@ static int run(const Config& cfg, const vector<vector<pair<int, int> > >& openin
 	const long long model_size = (long long)fs::file_size(cfg.model, ec);
 	vector<string> header = {
 		"# selfplay v1",
-		"# model=" + cfg.model + " size=" + to_string(model_size),
+		"# model=" + cfg.model + " size=" + to_string(model_size) + cfg.model_note,
 		"# openings=" + cfg.openings + " count=" + to_string(nopen),
 		"# passes=" + to_string(cfg.passes) + " total=" + to_string(total) + " depth_stages=" + depth_stages_str(g_depth_stages)
 			+ " random=" + to_string(cfg.random),
@@ -209,6 +241,8 @@ static int run(const Config& cfg, const vector<vector<pair<int, int> > >& openin
 	vector<char> done(total, 0);
 	long long ndone = 0, cnt[3] = {0, 0, 0};
 	size_t hi = 0;   // 読めたヘッダの行数(0 ならヘッダを書く)
+	string limit_now, limit_rec;   // 読み切りの探索器の上限(limit_full): 今回の値と、記録の最後の値
+	{ string h = header[1]; limit_now = take_limit(h); }
 	if(fs::exists(games_path))
 	{
 		std::ifstream ifs(games_path, std::ios::binary);
@@ -223,13 +257,17 @@ static int run(const Config& cfg, const vector<vector<pair<int, int> > >& openin
 			if(!line.empty() && line.back() == '\r') line.pop_back();
 			if(hi < header.size())
 			{
-				if(line != header[hi])
+				// 上限(limit_full)だけの違いは、続きから打ってよい。どの値でも勝敗は厳密で、上限を超えた局が別の(遅い)全読みになるだけだから
+				string a = line, b = header[hi];
+				if(hi == 1) { limit_rec = take_limit(a); take_limit(b); }
+				if(a != b)
 				{
 					cerr << "games.csv の条件が今回の設定と違います(混ぜずに止めます)\n  記録: " << line << "\n  今回: " << header[hi] << endl;
 					return 2;
 				}
 				hi++;
 			}
+			else if(line.compare(0, LIMIT_MARK.size(), LIMIT_MARK) == 0) limit_rec = line.substr(LIMIT_MARK.size());   // ここから後ろの局の上限
 			else if(std::find(header.begin(), header.end(), line) != header.end())
 			{
 				// 以前の版は再開のたびにヘッダを書き足していた(Windows では追記で開いた直後の ftell が 0 を返すため)。
@@ -288,6 +326,12 @@ static int run(const Config& cfg, const vector<vector<pair<int, int> > >& openin
 	{
 		for(const string& h : header) fprintf(fp, "%s\n", h.c_str());
 		fflush(fp);
+	}
+	else if(limit_rec != limit_now)   // 前と違う上限で再開した。どの局からかを残す
+	{
+		fprintf(fp, "%s%s\n", LIMIT_MARK.c_str(), limit_now.c_str());
+		fflush(fp);
+		cout << "読み切りの探索器の上限を変えて再開します: " << limit_rec << " -> " << limit_now << endl;
 	}
 
 	// 打つ試合(番号の小さい順)
@@ -392,6 +436,11 @@ static int run(const Config& cfg, const vector<vector<pair<int, int> > >& openin
 				// ↓ 移す前の自己対戦部と同じ 1 局
 				AIT p1(level, make_eval(false));
 				AIT p2(level, make_eval(true));
+				p1.prune = p2.prune = cfg.prune;
+#if USE_SOLVER
+				p1.solver_setting = p2.solver_setting = cfg.solver;
+				if(cfg.solver) solver::reset();   // 前の局の続きで読まない(結果が、局をどのスレッドがどの順で打つかに左右されないように)
+#endif
 				p1.set_random(cfg.random);
 				p2.set_random(cfg.random);//一部ランダム
 				Game game(&p1, &p2, false, openings[g % nopen]);   // ★定跡ファイルの手順を初手に使う
@@ -530,6 +579,36 @@ int main(int argc, char** argv)
 	}
 #endif
 
+	if(fs::path(cfg.model).extension() == ".fast")
+	{
+		static PlaneWeights pw;
+		static EvalWeightsCore2 cw;
+		static FastModel fm;
+		string err;
+		if(!fm.load(cfg.model, pw, cw, &err)) { cerr << "fast model error: " << err << endl; return 1; }
+		cout << "fast model: " << fm.name << " (base " << fm.base << ", " << fm.settings_str() << ")" << endl;
+		cfg.prune = &fm.prune;
+		cfg.model_note = " fast[" + fm.settings_str() + " base_sha256=" + fm.base_sha256 + "]";
+#if USE_SOLVER
+		if(fm.solver.from)
+		{
+			if(!solver::init(cfg.endgame_tables, &err)) { cerr << err << endl; return 1; }
+			cfg.solver = &fm.solver;
+			solver::limit_full = SELFPLAY_LIMIT_FULL;   // describe() より前に決める(見出しに書くため)
+			cfg.model_note += " solver[" + solver::describe() + "]";   // 始める手番と上限は settings_str() に入っている
+			cout << "solver: from turn " << fm.solver.from << " limit " << fm.solver.limit << " (" << solver::describe() << ")" << endl;
+		}
+#endif
+		if(!fm.prune.any())   // 枝刈りをしない設定(元の読み方に、読み切りの探索器だけを足したモデルなど)は、元のモデルと同じ探索をそのまま使う
+		{
+			if(fm.is_plane()) return run<AIPlayerPVSIncID2<EvalFnPlane> >(cfg, openings, [](bool) { return EvalFnPlane{&pw}; });
+			return run<AIPlayerPVSIncID2<EvalFnCore3> >(cfg, openings, [](bool sec) { return EvalFnCore3{&cw, sec}; });
+		}
+		using AIF = AIPlayerPVSIncID2<EvalFnPlane, true>;
+		using AIFC = AIPlayerPVSIncID2<EvalFnCore3, true>;
+		if(fm.is_plane()) return run<AIF>(cfg, openings, [](bool) { return EvalFnPlane{&pw}; });
+		return run<AIFC>(cfg, openings, [](bool sec) { return EvalFnCore3{&cw, sec}; });
+	}
 	const bool plane = fs::path(cfg.model).extension() == ".bin";
 	if(plane)
 	{
