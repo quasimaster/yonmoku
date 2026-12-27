@@ -102,12 +102,12 @@ for (let i = 0; i < api.modelNum(); i++) {
 const modelNames = [...Array(api.modelNum())].map((_, i) => `${api.modelName(i)}/${api.modelWeights(i)}`);
 const coreId = modelNames.findIndex((s) => s.startsWith('core/'));
 const planeId = modelNames.findIndex((s) => s.startsWith('plane/'));
-check(api.modelNum() === 8, `8 models advertised (${api.modelNum()})`);
-check(modelNames.join(' ') === 'alpha/ver7.2 alpha/ver8.1 alpha/ver8.2 alpha/ver8.2.5 core/ver1.0 plane/Mercury plane/Mercury2 fast/Venus',
+check(api.modelNum() === 9, `9 models advertised (${api.modelNum()})`);
+check(modelNames.join(' ') === 'alpha/ver7.2 alpha/ver8.1 alpha/ver8.2 alpha/ver8.2.5 core/ver1.0 plane/Mercury plane/Mercury2 fast/Venus plane_US_stick/Mercury3',
       `model list = ${modelNames.join(' ')}`);
 check([...Array(api.modelNum())].every((_, i) => api.modelAvail(i) === 1), 'every weights file loaded');
 const byStrength = [...Array(api.modelNum())].map((_, k) => modelNames[api.modelByStrength(k)]);
-check(byStrength.join(' ') === 'fast/Venus plane/Mercury2 plane/Mercury core/ver1.0 alpha/ver8.2.5 alpha/ver7.2 alpha/ver8.2 alpha/ver8.1', `strongest first = ${byStrength.join(' ')}`);
+check(byStrength.join(' ') === 'plane_US_stick/Mercury3 fast/Venus plane/Mercury2 plane/Mercury core/ver1.0 alpha/ver8.2.5 alpha/ver7.2 alpha/ver8.2 alpha/ver8.1', `strongest first = ${byStrength.join(' ')}`);
 check(api.modelByStrength(-1) === -1 && api.modelByStrength(api.modelNum()) === -1, 'strength rank out of range rejected');
 check(modelNames[api.modelDefault()] === byStrength[0] && api.modelCur() === api.modelDefault(), `default is the strongest model and the engine starts with it (${api.modelCur()})`);
 check(api.setModel(coreId) === 0 && api.modelCur() === coreId, 'switch to core');

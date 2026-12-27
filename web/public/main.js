@@ -240,8 +240,8 @@ function buildModelSelect(def) {
   sel.value = String(def);
 }
 
-// 選択中のモデルが core / plane エンジンか(重い設定の警告しきい値に使う)
-const isCoreModel = () => ['core', 'plane'].includes((models.find((m) => m.id === Number($('model').value)) || {}).name);
+// 選択中のモデルが core / plane / plane_US_stick エンジンか(重い設定の警告しきい値に使う)
+const isCoreModel = () => ['core', 'plane', 'plane_US_stick'].includes((models.find((m) => m.id === Number($('model').value)) || {}).name);
 
 // ===== 難易度セレクト(プリセット + カスタム) =====
 const CUSTOM = -1;
@@ -375,7 +375,7 @@ function scheduleError(code) {
 // 中止ボタンが無いので、返ってこなくなる設定は事前に警告する。
 // core は同じ読み手数でも alpha の 3〜4 倍のノードを探索する(実測: 標準で 35M → 124M ノード。
 // docs/実行結果/benchmark-results-web-model-select.md)ので、しきい値を 1 段下げる。
-// plane も core と同じ探索なので、同じしきい値を使う。
+// plane と plane_US_stick も core と同じ探索なので、同じしきい値を使う。
 // fast(Venus)は枝刈りで軽いので alpha と同じ(実測: 「最強」でも 1 手 最長 約 2 秒)。
 function heavyRows(rows) {
   const limit = isCoreModel() ? 12 : 16;

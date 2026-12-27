@@ -52,6 +52,19 @@
         }
       },
       "released": "2026-12-26T17:41:48+09:00"
+    },
+    {
+      "name": "Mercury3",
+      "type": "plane_US_stick",
+      "path": "weights/release/plane_US_stick/Mercury3.stick",
+      "sha256": "b3e988f32bc3224712fefabb79f812b6c97d0c285955a4e5bfa7ac8212244881",
+      "display_name": "Mercury3",
+      "source": {
+        "id": "plane_US_stick-elmo_ver1",
+        "path": "weights/plane_US_stick/elmo_ver1.stick",
+        "sha256": "d4ac379dfa4c0aa2cfdef4c48ce0f9c6566b801d78e4ed60a829e93b971a23d5"
+      },
+      "released": "2026-12-27T12:57:57+09:00"
     }
   ]
 }

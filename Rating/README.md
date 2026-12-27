@@ -71,7 +71,7 @@ python Rating/rate.py --new weights/plane/ver0_1.bin --prev weights/core/ver1_0_
 | 35 手目 | 全読み(深さ 33)。その最善値で勝敗を確定し、36 手目以降は打たない |
 | 34 手目までに決着 | 盤上の結果をそのまま記録 |
 | random8 | `weights/plane/ver0_0_zero.bin`(重みが全部 0)。評価値が全部 0 の 8 手読みなので、8 手以内に負ける手を避け、残りの手から一様にランダムで選ぶ(8 手以内の勝ちがあればそれを打つ) |
-| 評価関数 | plane の重み(`*.bin`)は `EvalFnPlane`(`main_plane` と同じ)、それ以外(`weights/core`・`weights/alpha`)は `EvalFnCore3`(`main_core3` と同じ) |
+| 評価関数 | plane の重み(`*.bin`)は `EvalFnPlane`(`main_plane` と同じ)、plane_US_stick の重み(`*.stick`)は `EvalFnStick`、それ以外(`weights/core`・`weights/alpha`)は `EvalFnCore3`(`main_core3` と同じ) |
 | 乱数 | 評価値が同点の手の選択だけに使う。シードは 1 局ごとに (初期局面, 先後) から決まるので、同じ条件なら毎回同じ結果になる |
 
 35 手目の全読みは、残り 30 手をすべて読み切るので探索の末端はすべて決着局面になり、評価関数は使われない。

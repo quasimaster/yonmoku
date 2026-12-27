@@ -169,10 +169,11 @@ _LOSS_RE = re.compile(r"^#\s*loss\s+(\w+\.bucket\d)\s*\(turn\s*([\d~ ]+)\)\s*=\s
 
 def _weights_info(t, p):
     name, loss = None, {}
-    if t == "plane":
+    magic = {".bin": b"YONPLANE", ".stick": b"YONSTICK"}.get(p.suffix)   # バイナリの重みは、どちらも 32〜63 バイト目が表示名
+    if magic:
         with open(p, "rb") as f:
             h = f.read(64)
-        if h[:8] == b"YONPLANE":
+        if h[:8] == magic:
             name = h[32:64].split(b"\0", 1)[0].decode("ascii", "replace")
     else:
         with open(p, encoding="utf-8", errors="replace") as f:
@@ -192,12 +193,14 @@ def model_id(t, stem):
 def models():
     metas = meta.all_model_metas()
     out = []
-    for t in paths.MODEL_TYPES:
-        d = paths.WEIGHTS / t
+    # (種類, フォルダ, 拡張子, 名前の頭)。名前は rate.py の id(weights/ からのパスをつないだもの)と同じにする
+    places = [(t, paths.WEIGHTS / t, paths.MODEL_EXT[t], t) for t in paths.MODEL_TYPES]
+    places += [(t, paths.WEIGHTS / "release" / t, ext, f"release-{t}") for t, ext in paths.RELEASE_EXT.items()]
+    for t, d, ext, prefix in places:
         if not d.exists():
             continue
-        for p in sorted(d.glob("*" + paths.MODEL_EXT[t])):
-            mid = model_id(t, p.stem)
+        for p in sorted(d.glob("*" + ext)):
+            mid = model_id(prefix, p.stem)
             name, loss = _weights_info(t, p)
             m = metas.get(mid) or {}
             created, ck = m.get("created"), "記録"
@@ -215,7 +218,7 @@ def models():
             elif (m.get("manual") or {}).get("loss"):
                 loss_src = "手入力"
             out.append({
-                "id": mid, "type": t, "path": "weights/" + t + "/" + p.name, "abs_path": str(p),
+                "id": mid, "type": t, "path": "weights/" + p.relative_to(paths.WEIGHTS).as_posix(), "abs_path": str(p),
                 "stem": p.stem, "internal_name": name,
                 "created": created, "created_kind": ck,
                 "datasets": ds_names, "dataset_kind": ds_kind,

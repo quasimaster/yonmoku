@@ -108,7 +108,7 @@ async function boot() {
     const i = api.modelByStrength(k);   // 一覧は強い順(番号の順ではない)
     models.push({
       id: i,
-      name: api.modelName(i),        // 探索エンジン名 "alpha" / "core" / "plane" / "fast"
+      name: api.modelName(i),        // 探索エンジン名 "alpha" / "core" / "plane" / "fast" / "plane_US_stick"
       weights: api.modelWeights(i),  // 重みバージョン "ver7.2" / "ver8.2.5" など
       available: api.modelAvail(i) === 1,
     });
